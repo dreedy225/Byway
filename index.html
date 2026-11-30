@@ -514,7 +514,11 @@ async function computeRoutes(stops,{alts=S.prefs.alts,ref=true}={}){
   return main}
 async function plan(){const b=$('#planBtn');b.disabled=true;b.textContent='Planning…';$('#notes').innerHTML='';
   try{const stops=await resolveStops();S.tempAvoids=[];S.incs=[];renderIncs();
-    S.routes=await computeRoutes(stops);S.sel=0;S.trip={stops,next:1};{const r0=S.routes[0],rf=S.ref;if(rf&&(Math.abs(rf.time-r0.time)>60||Math.abs(rf.dist-r0.dist)>1000)){rf.label='Fastest (for comparison)';rf.isRef=true;S.routes.push(rf)}}
+    S.routes=await computeRoutes(stops);S.sel=0;S.trip={stops,next:1};{const r0=S.routes[0],rf=S.ref;if(rf&&(Math.abs(rf.time-r0.time)>60||Math.abs(rf.dist-r0.dist)>1000)){rf.isRef=true;S.routes.push(rf)}
+      /* list fastest first; keep the route that follows your road settings selected */
+      S.routes.sort((x,y)=>x.time-y.time);let alt=0;
+      S.routes.forEach((R,k)=>{const what=R.isRef?'any roads':R===r0?'your road settings':'your road settings, option '+(++alt+1);R.label=(k===0?'Fastest':'#'+(k+1))+' · '+what});
+      S.sel=Math.max(0,S.routes.indexOf(r0))}
     drawRoutes(true);renderRoutes();recordRecent();if(innerWidth<900)closeSheet()}
   catch(e){note(e.message);S.routes.length||renderRoutes()}
   finally{b.disabled=false;b.textContent='Plan route'}}
@@ -905,7 +909,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-11-30.7';
+const APP_VERSION='2026-11-30.8';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
