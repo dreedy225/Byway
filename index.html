@@ -43,6 +43,8 @@ body.sheetup #sheet{display:flex}
 .brand{font-weight:800;font-size:22px;letter-spacing:-.01em;flex:1}
 .hdr button{min-height:40px;padding:0 12px}
 body.driving #toMap{display:none}
+#toMap .dt{display:none}
+@media(min-width:900px){#toMap .dt{display:inline}#toMap .ph{display:none}}
 #tabbar{position:fixed;left:0;right:0;bottom:0;height:var(--tabH);padding-bottom:env(safe-area-inset-bottom);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--panel);border-top:1px solid var(--line);z-index:1001}
 #tabbar button{border:0;border-radius:0;background:none;color:var(--muted);font-size:15px;border-top:3px solid transparent;min-height:54px;padding:0 2px}
 #tabbar button[aria-selected=true]{color:var(--ink);border-top-color:var(--mag)}
@@ -65,7 +67,12 @@ body.hasroute:not(.sheetup):not(.driving) #strip{display:block}
 #setFab{position:fixed;top:calc(10px + env(safe-area-inset-top));right:10px;z-index:998;box-shadow:0 4px 12px rgba(0,0,0,.25)}
 body.driving #setFab{display:none}
 .shw{background:none;border:0}
-.sh{position:absolute;left:0;top:0;transform:translate(-50%,-50%);white-space:nowrap;font:800 13px/1 Overpass,system-ui,sans-serif;padding:4px 6px 3px;border-radius:5px;background:#fff;color:#111;border:2px solid #111;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.sh{position:absolute;left:0;top:0;transform:translate(-50%,-50%);white-space:nowrap;font:800 15px/1 Overpass,system-ui,sans-serif;padding:5px 7px 4px;border-radius:6px;background:#fff;color:#111;border:2.5px solid #111;box-shadow:0 2px 6px rgba(0,0,0,.45)}
+.sh.n{font:700 13px/1 Overpass,system-ui,sans-serif;background:#13242e;color:#fff;border-color:#fff;border-radius:12px}
+.rb{position:absolute;left:0;top:0;transform:translate(-50%,-130%);white-space:nowrap;font:800 15px/1 Overpass,system-ui,sans-serif;padding:8px 10px;border-radius:12px;background:#fff;color:#13242e;border:2px solid #56666e;box-shadow:0 3px 10px rgba(0,0,0,.35);cursor:pointer}
+.rb.on{background:#d6127e;color:#fff;border-color:#fff}
+#map.muted .leaflet-tile-pane{filter:saturate(.35) brightness(1.06) contrast(.9)}
+#map.muted .leaflet-labels-pane{opacity:.55;filter:grayscale(1)}
 .sh.i{background:#1d4f91;color:#fff;border-color:#fff;border-radius:5px 5px 11px 11px}
 .sh.s{border-color:#2f7d4f;border-radius:11px}
 .body{flex:1;overflow-y:auto;padding:12px 14px 20px;-webkit-overflow-scrolling:touch}
@@ -166,7 +173,7 @@ body.driving.sheetup #banner{display:none}
   <div class="hdr"><div class="brand" id="paneTitle">Plan a route</div>
     <button id="backDrive" class="btn-p hidden">Back to driving</button>
     <button id="openSet" aria-label="Settings">Settings</button>
-    <button id="toMap" class="btn-d">Map</button></div>
+    <button id="toMap" class="btn-d"><span class="ph">Map</span><span class="dt">Hide panel</span></button></div>
   <div class="body">
     <!-- PLAN -->
     <div class="pane on" id="p-plan">
@@ -364,7 +371,7 @@ if(!store.get('autoEng',0)){S.prefs.engine='auto';store.set('autoEng',1);saveP()
 /* ---------- map ---------- */
 const map=L.map('map',{zoomControl:false,tapHold:true}).setView(store.get('view',[39.5,-96,4]).slice(0,2),store.get('view',[39.5,-96,4])[2]);
 map.attributionControl.addAttribution('Routing © GraphHopper / TomTom');
-const layers={route:L.layerGroup().addTo(map),shields:L.layerGroup().addTo(map),zones:L.layerGroup().addTo(map),marks:L.layerGroup().addTo(map),pois:L.layerGroup().addTo(map),incs:L.layerGroup().addTo(map),preview:L.layerGroup().addTo(map)};
+const layers={route:L.layerGroup().addTo(map),shields:L.layerGroup().addTo(map),bubbles:L.layerGroup().addTo(map),zones:L.layerGroup().addTo(map),marks:L.layerGroup().addTo(map),pois:L.layerGroup().addTo(map),incs:L.layerGroup().addTo(map),preview:L.layerGroup().addTo(map)};
 let base=null,labels=null,traf=null,meMk=null;
 map.createPane('labels');map.getPane('labels').style.zIndex=450;map.getPane('labels').style.pointerEvents='none';
 /* 512px tiles shown one zoom level down = twice the detail, so text and road shields stay sharp on iPhone screens */
@@ -531,28 +538,44 @@ function stepsHTML(R){const n=R.instr.length;if(!n)return'';
   const li=R.instr.map((x,k)=>{const c=Math.min(x.idx,R.cum.length-1),nx=R.instr[k+1],d=nx?R.cum[Math.min(nx.idx,R.cum.length-1)]-R.cum[c]:0;
     return `<li><button class="step" data-step="${k}"><span>${esc(x.text)}</span>${d>30?`<em>${fmtMi(d)}</em>`:''}</button></li>`}).join('');
   return `<details class="steps"><summary>Turn-by-turn directions (${n} steps)</summary><ol>${li}</ol></details>`}
-function drawRoutes(fit){layers.route.clearLayers();layers.marks.clearLayers();layers.zones.clearLayers();
-  for(const a of S.lastAvoids)if(a.lat!=null)L.circle([a.lat,a.lon],{radius:a.r,color:a.kind==='zone'?'#b71c1c':'#a8551b',weight:1.5,dashArray:'4 6',fillOpacity:.06,interactive:false}).addTo(layers.zones);
+function drawRoutes(fit){layers.route.clearLayers();layers.marks.clearLayers();layers.zones.clearLayers();layers.bubbles.clearLayers();
+  for(const a of S.lastAvoids)if(a.lat!=null)L.circle([a.lat,a.lon],{radius:a.r,color:a.kind==='zone'?'#b71c1c':'#a8551b',weight:1.5,dashArray:'4 6',fillOpacity:.05,interactive:false}).addTo(layers.zones);
   for(const a of S.tempAvoids)L.rectangle([[a.rect[0],a.rect[1]],[a.rect[2],a.rect[3]]],{color:'#b71c1c',weight:1.5,fillOpacity:.1,interactive:false}).addTo(layers.zones);
-  S.routes.forEach((R,i)=>{if(i!==S.sel)L.polyline(R.coords,{color:'#56666e',weight:6,opacity:.6,dashArray:'8 8'}).on('click',()=>selectRoute(i)).addTo(layers.route)});
+  document.getElementById('map').classList.toggle('muted',!!S.routes.length);
+  /* other route options: grey dashed line, plus a wide invisible line on top so one tap anywhere near it selects it */
+  S.routes.forEach((R,i)=>{if(i===S.sel)return;
+    L.polyline(R.coords,{color:'#56666e',weight:6,opacity:.75,dashArray:'8 8',interactive:false}).addTo(layers.route);
+    L.polyline(R.coords,{color:'#000',weight:28,opacity:.01,bubblingMouseEvents:false}).on('click',e=>{L.DomEvent.stop(e);selectRoute(i)}).addTo(layers.route)});
   const R=S.routes[S.sel];if(!R)return;
-  L.polyline(R.coords,{color:'#ffffff',weight:9,opacity:.9,interactive:false}).addTo(layers.route);
-  for(const [a,b,k] of R.classes)L.polyline(R.coords.slice(a,b+1),{color:colorOf(k),weight:5,opacity:.9,interactive:false}).addTo(layers.route);
-  for(const t of R.traffic)if(t.delay>30)L.polyline(R.coords.slice(t.a,t.b+1),{color:'#5a0000',weight:3,dashArray:'2 7',interactive:false}).addTo(layers.route);
+  /* chosen route: dark outline + bright road-type colours so it stands out over every other road */
+  L.polyline(R.coords,{color:'#13242e',weight:12,opacity:.9,interactive:false}).addTo(layers.route);
+  for(const [a,b,k] of R.classes)L.polyline(R.coords.slice(a,b+1),{color:colorOf(k),weight:7,opacity:1,interactive:false}).addTo(layers.route);
+  for(const t of R.traffic)if(t.delay>30)L.polyline(R.coords.slice(t.a,t.b+1),{color:'#ffffff',weight:3,dashArray:'2 8',interactive:false}).addTo(layers.route);
   (S.trip?.stops||[]).forEach((s,i,arr)=>{const last=i===arr.length-1;L.circleMarker([s.lat,s.lon],{radius:last?9:7,color:'#fff',weight:3,fillColor:last?'#d6127e':'#13242e',fillOpacity:1}).bindTooltip(esc(s.label)).addTo(layers.marks)});
-  drawShields();if(fit)map.fitBounds(L.latLngBounds(R.coords),{paddingTopLeft:[innerWidth>=900?440:24,64],paddingBottomRight:[24,innerWidth<900?220:110]})}
-function shieldOf(raw){const t=String(raw||'').split(/[;\/,]/)[0].trim();const m=t.match(/^([A-Za-z]{1,4})[\s-]*(\d{1,4}[A-Za-z]?)\b/);if(!m)return null;
+  /* a time bubble on every route option; tap one to choose that route */
+  if(S.routes.length>1)S.routes.forEach((Q,i)=>{const sel=i===S.sel,tot=Q.cum[Q.cum.length-1];
+    let at=Q.coords[Math.max(0,Q.cum.findIndex(c=>c>=tot*(.3+.2*(i%3))))];
+    if(!sel){let best=-1;for(let k=Math.floor(Q.coords.length*.15);k<Q.coords.length*.85;k+=Math.max(1,Math.floor(Q.coords.length/60))){const d=nearest(R,Q.coords[k]).d;if(d>best){best=d;at=Q.coords[k]}}}
+    L.marker(at,{icon:L.divIcon({className:'shw',html:`<span class="rb${sel?' on':''}">${esc(fmtDur(Q.time))}${Q.isRef?' fastest':''}</span>`,iconSize:[0,0]}),zIndexOffset:sel?1000:500,bubblingMouseEvents:false})
+     .on('click',e=>{L.DomEvent.stop(e);if(!sel)selectRoute(i)}).addTo(layers.bubbles)});
+  drawShields();if(fit)map.fitBounds(L.latLngBounds(R.coords),{paddingTopLeft:[innerWidth>=900&&document.body.classList.contains('sheetup')?440:30,70],paddingBottomRight:[30,innerWidth<900?220:120]})}
+function shieldOf(raw){const t=String(raw||'').split(/[;\/,]/)[0].trim();if(!t)return null;const m=t.match(/^([A-Za-z]{1,4})[\s-]*(\d{1,4}[A-Za-z]?)\b/);
+  if(!m)return t.length<=26&&!/^(continue|turn|keep|exit|ramp)/i.test(t)?{t,c:'n'}:null;
   const k=m[1].toUpperCase(),n=m[2];if(k==='I')return{t:'I-'+n,c:'i'};if(k==='US')return{t:'US '+n,c:'u'};return{t:k+' '+n,c:'s'}}
-function drawShields(){layers.shields.clearLayers();const R=S.routes[S.sel];if(!R||!R.refs||!R.refs.length)return;
+/* road labels for the chosen route: numbered roads from the route data, plus street names from the directions where there is no number */
+function routeLabels(R){const out=(R.refs||[]).filter(r=>r[2]).map(r=>[r[0],r[1],r[2]]);
+  R.instr.forEach((x,k)=>{const a=x.idx,b=k+1<R.instr.length?R.instr[k+1].idx:R.coords.length-1;if(!x.street||b<=a)return;
+    if(!out.some(r=>r[0]<b&&r[1]>a))out.push([a,b,x.street])});return out}
+function drawShields(){layers.shields.clearLayers();const R=S.routes[S.sel];if(!R)return;
   const z=map.getZoom(),placed=[];
-  for(const [a,b,raw] of R.refs){const sh=shieldOf(raw);if(!sh||b<=a)continue;
-    const segM=R.cum[b]-R.cum[a],mpp=156543.03*Math.cos(R.coords[a][0]*Math.PI/180)/2**z,step=mpp*300;if(segM<mpp*60)continue;
+  for(const [a,b,raw] of routeLabels(R)){const sh=shieldOf(raw);if(!sh||b<=a)continue;
+    const segM=R.cum[b]-R.cum[a],mpp=156543.03*Math.cos(R.coords[a][0]*Math.PI/180)/2**z,step=mpp*(sh.c==='n'?320:200);if(segM<mpp*(sh.c==='n'?90:45))continue;
     const n=Math.max(1,Math.floor(segM/step));
     for(let k=0;k<n;k++){const m=R.cum[a]+segM*(k+.5)/n;let i=a;while(i<b-1&&R.cum[i+1]<m)i++;const p=R.coords[i],pt=map.project(p,z);
-      if(placed.some(q=>q.pt.distanceTo(pt)<(q.t===sh.t?220:80)))continue;placed.push({pt,t:sh.t});
-      L.marker(p,{icon:L.divIcon({className:'shw',html:`<span class="sh ${sh.c}">${esc(sh.t)}</span>`,iconSize:[0,0]}),interactive:false,keyboard:false}).addTo(layers.shields)}}}
+      if(placed.some(q=>q.pt.distanceTo(pt)<(q.t===sh.t?160:70)))continue;placed.push({pt,t:sh.t});
+      L.marker(p,{icon:L.divIcon({className:'shw',html:`<span class="sh ${sh.c}">${esc(sh.t)}</span>`,iconSize:[0,0]}),interactive:false,keyboard:false,zIndexOffset:200}).addTo(layers.shields)}}}
 map.on('zoomend',()=>drawShields());
-function selectRoute(i){S.sel=i;drawRoutes(false);renderRoutes()}
+function selectRoute(i){if(i===S.sel)return;S.sel=i;drawRoutes(false);renderRoutes();toast(S.routes[i].label+' — '+fmtDur(S.routes[i].time),2000)}
 function renderStrip(){const R=S.routes[S.sel];document.body.classList.toggle('hasroute',!!R);if(!R)return;const n=S.routes.length;
   const bd=breakdown(R),tot=R.cum[R.cum.length-1]||1,pi=Math.round((bd.interstate||0)/tot*100),roads=topRefs(R).slice(0,3).map(x=>x[0]).join(', ');
   $('#sLabel').textContent=R.label+(n>1?' ('+(S.sel+1)+' of '+n+')':'');$('#sTime').textContent=fmtDur(R.time);
@@ -861,7 +884,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-11-30.3';
+const APP_VERSION='2026-11-30.4';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
