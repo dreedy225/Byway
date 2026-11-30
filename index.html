@@ -84,6 +84,10 @@ h3:first-child{margin-top:4px}
 .dot{flex:none;width:14px;height:14px;border-radius:50%;border:3px solid var(--ink);background:var(--card)}
 .dot.b{background:var(--mag);border-color:var(--mag);border-radius:3px}
 .dot.v{width:10px;height:10px;border-width:2px;margin:0 2px}
+.dot.t{width:11px;height:11px;border:0;border-radius:2px;background:var(--mag);transform:rotate(45deg);margin:0 2px}
+.vd{position:absolute;left:0;top:0;width:16px;height:16px;transform:translate(-50%,-50%) rotate(45deg);background:#d6127e;border:3px solid #fff;border-radius:3px;box-shadow:0 2px 6px rgba(0,0,0,.45);cursor:move}
+.vd.big{width:22px;height:22px}
+path.grab{cursor:grab;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .stop input{flex:1}
 .stop .x{flex:none;width:44px;padding:0;font-size:20px}
 .sugg{position:absolute;left:22px;right:0;top:46px;background:var(--card);border:1px solid var(--line);border-radius:10px;z-index:20;box-shadow:0 8px 20px rgba(0,0,0,.18);display:none;max-height:260px;overflow:auto}
@@ -466,7 +470,7 @@ function fillGaps(segs,n,fill){const s=segs.slice().sort((a,b)=>a[0]-b[0]),out=[
   for(const [a,b,k] of s){if(a>at)out.push([at,a,fill]);if(b>a)out.push([Math.max(a,at),b,k]);at=Math.max(at,b)}
   if(at<n-1)out.push([at,n-1,fill]);return out}
 function normGH(p,i){return finish({engine:'gh',coords:p.points.coordinates.map(c=>[c[1],c[0]]),dist:p.distance,time:p.time/1000,delay:0,
-  instr:(p.instructions||[]).map(x=>({idx:x.interval[0],text:x.text,street:x.street_ref||x.street_name||''})),
+  instr:(p.instructions||[]).filter(x=>x.sign!==5).map(x=>({idx:x.interval[0],text:x.text,street:x.street_ref||x.street_name||''})),
   classes:(p.details?.road_class||[]).map(([a,b,v])=>[a,b,ghKey(v)]),refs:p.details?.street_ref||[],traffic:[],label:i?'Alternative '+i:'Your route'})}
 /* GraphHopper's free plan may refuse "flexible mode" (custom road preferences). Then Byway falls back to the
    plan's ready-made profiles and remembers that for a day, so it doesn't spend credits on refused requests. */
@@ -505,13 +509,13 @@ async function routeGH(pts,{avoids=[],alts=false,plain=false}={}){
 /* ---------- routing: TomTom ---------- */
 function normTT(r,i){const coords=[];r.legs.forEach(l=>l.points.forEach(p=>coords.push([p.latitude,p.longitude])));const secs=r.sections||[];
   return finish({engine:'tt',coords,dist:r.summary.lengthInMeters,time:r.summary.travelTimeInSeconds,delay:r.summary.trafficDelayInSeconds||0,
-   instr:(r.guidance?.instructions||[]).filter(x=>x.message).map(x=>({idx:x.pointIndex,text:x.message,street:(x.roadNumbers||[]).join('/')||x.street||''})),
+   instr:(r.guidance?.instructions||[]).filter(x=>x.message&&!/^WAYPOINT/.test(x.maneuver||'')).map(x=>({idx:x.pointIndex,text:x.message,street:(x.roadNumbers||[]).join('/')||x.street||''})),
    classes:secs.filter(s=>s.sectionType==='MOTORWAY').map(s=>[s.startPointIndex,s.endPointIndex,'interstate']),
    refs:(()=>{const g=(r.guidance?.instructions||[]).filter(x=>x.pointIndex!=null).sort((a,b)=>a.pointIndex-b.pointIndex);
      return g.map((x,i)=>[x.pointIndex,i+1<g.length?g[i+1].pointIndex:coords.length-1,(x.roadNumbers||[]).join('/')]).filter(z=>z[2]&&z[1]>z[0])})(),
    traffic:secs.filter(s=>s.sectionType==='TRAFFIC').map(s=>({a:s.startPointIndex,b:s.endPointIndex,delay:s.delayInSeconds||0,cat:s.simpleCategory||''})),
    label:i?'Alternative '+i:'Your route'})}
-async function routeTT(pts,{avoids=[],alts=false,plain=false}={}){
+async function routeTT(pts,o={}){const{avoids=[],alts=false,plain=false}=o;
   const key=S.keys.tt;if(!key)throw new Error('Add a TomTom key in Settings.');const p=S.prefs;
   const q=new URLSearchParams({key,traffic:'true',travelMode:'car',instructionsType:'text',language:'en-US',routeType:'fastest'});
   q.append('sectionType','traffic');q.append('sectionType','motorway');
@@ -521,9 +525,11 @@ async function routeTT(pts,{avoids=[],alts=false,plain=false}={}){
   if(alts&&pts.length===2)q.set('maxAlternatives','2');
   const order={inc:0,zone:1,city:2};
   const rects=plain?[]:avoids.slice().sort((a,b)=>order[a.kind]-order[b.kind]).slice(0,10).map(a=>({southWestCorner:{latitude:a.rect[0],longitude:a.rect[1]},northEastCorner:{latitude:a.rect[2],longitude:a.rect[3]}}));
-  const go=()=>{const url='https://api.tomtom.com/routing/1/calculateRoute/'+pts.map(x=>x[0].toFixed(6)+','+x[1].toFixed(6)).join(':')+'/json?'+q;
+  let useCircle=(o.thru||[]).some(Boolean);
+  const go=()=>{const url='https://api.tomtom.com/routing/1/calculateRoute/'+pts.map((x,i)=>useCircle&&o.thru[i]?'circle('+x[0].toFixed(6)+','+x[1].toFixed(6)+',150)':x[0].toFixed(6)+','+x[1].toFixed(6)).join(':')+'/json?'+q;
     return rects.length?getJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avoidAreas:{rectangles:rects}})},35000):getJSON(url,{},35000)};
-  let j;try{j=await go()}catch(e){if(!thrill&&!q.has('maxAlternatives'))throw e;q.set('routeType','fastest');q.delete('hilliness');q.delete('windingness');q.delete('maxAlternatives');j=await go()}
+  let j;try{j=await go()}catch(e0){if(useCircle){useCircle=false;try{j=await go()}catch(e){}}}
+  if(!j)try{j=await go()}catch(e){if(!thrill&&!q.has('maxAlternatives'))throw e;q.set('routeType','fastest');q.delete('hilliness');q.delete('windingness');q.delete('maxAlternatives');j=await go()}
   return j.routes.map(normTT)}
 /* Auto: GraphHopper when it can do the whole job; TomTom when the trip needs avoid areas
    (city bypass, avoid zones, traffic detours) that GraphHopper's free plan can't handle. */
@@ -540,7 +546,7 @@ function note(m){$('#notes').insertAdjacentHTML('beforeend','<div class="note">'
 async function resolveStops(){const out=[];
   for(const [i,s] of S.stops.entries()){
     if(s.cur){out.push({lat:(await myPos())[0],lon:S.me[1],label:'My location'});continue}
-    if(s.lat!=null){out.push({lat:s.lat,lon:s.lon,label:s.label});continue}
+    if(s.lat!=null){out.push({lat:s.lat,lon:s.lon,label:s.label,thru:!!s.thru});continue}
     const t=(s.label||'').trim();if(!t){if(i>0&&i<S.stops.length-1)continue;throw new Error(i?'Enter a destination':'Enter a start')}
     const m=t.match(/^\s*(-?\d+(\.\d+)?)\s*,\s*(-?\d+(\.\d+)?)\s*$/);
     if(m){out.push({lat:+m[1],lon:+m[3],label:t});continue}
@@ -548,8 +554,8 @@ async function resolveStops(){const out=[];
     Object.assign(s,{lat:hits[0].lat,lon:hits[0].lon,label:hits[0].label});out.push({lat:s.lat,lon:s.lon,label:s.label})}
   renderStops();return out}
 async function computeRoutes(stops,{alts=S.prefs.alts,ref=true}={}){
-  const pts=stops.map(s=>[s.lat,s.lon]);const avoids=getAvoids(pts);S.lastAvoids=avoids;
-  const main=await engineRoute(pts,{avoids,alts});
+  const pts=stops.map(s=>[s.lat,s.lon]);const avoids=getAvoids(pts);S.lastAvoids=avoids;const thru=stops.map(s=>!!s.thru);
+  const main=await engineRoute(pts,{avoids,alts,thru});
   if(ref){try{S.ref=(main[0].engine==='tt'?await routeTT(pts,{plain:true}):await routeGH(pts,{plain:true}))[0]}catch(e){S.ref=null}}
   return main}
 async function plan(){const b=$('#planBtn');b.disabled=true;b.textContent='Planning…';$('#notes').innerHTML='';
@@ -559,7 +565,7 @@ async function plan(){const b=$('#planBtn');b.disabled=true;b.textContent='Plann
       S.routes.sort((x,y)=>x.time-y.time);let alt=0;
       S.routes.forEach((R,k)=>{const what=R.isRef?'any roads':R===r0?'your road settings':'your road settings, option '+(++alt+1);R.label=(k===0?'Fastest':'#'+(k+1))+' · '+what});
       S.sel=Math.max(0,S.routes.indexOf(r0))}
-    drawRoutes(true);renderRoutes();recordRecent();if(innerWidth<900)closeSheet()}
+    if(S.stops.some(x=>x.thru))labelThru(S.routes[S.sel]);drawRoutes(true);renderRoutes();recordRecent();if(innerWidth<900)closeSheet()}
   catch(e){note(e.message);S.routes.length||renderRoutes()}
   finally{b.disabled=false;b.textContent='Plan route'}}
 function topRefs(R){const m={};for(const [a,b,r] of R.refs||[]){if(!r)continue;const k=String(r).split(';')[0];m[k]=(m[k]||0)+R.cum[b]-R.cum[a]}
@@ -590,13 +596,14 @@ function drawRoutes(fit){layers.route.clearLayers();layers.marks.clearLayers();l
   /* other route options: grey dashed line, plus a wide invisible line on top so one tap anywhere near it selects it */
   S.routes.forEach((R,i)=>{if(i===S.sel)return;
     L.polyline(R.coords,{color:'#56666e',weight:6,opacity:.75,dashArray:'8 8',interactive:false}).addTo(layers.route);
-    L.polyline(R.coords,{color:'#000',weight:28,opacity:.01,bubblingMouseEvents:false}).on('click',e=>{L.DomEvent.stop(e);selectRoute(i)}).addTo(layers.route)});
+    L.polyline(R.coords,{color:'#000',weight:28,opacity:.01,bubblingMouseEvents:false}).on('click',e=>{L.DomEvent.stop(e);altMenu(i,e.latlng)}).addTo(layers.route)});
   const R=S.routes[S.sel];if(!R)return;
   /* chosen route: dark outline + bright road-type colours so it stands out over every other road */
   L.polyline(R.coords,{color:'#13242e',weight:12,opacity:.9,interactive:false}).addTo(layers.route);
   for(const [a,b,k] of R.classes)L.polyline(R.coords.slice(a,b+1),{color:colorOf(k),weight:7,opacity:1,interactive:false}).addTo(layers.route);
   for(const t of R.traffic)if(t.delay>30)L.polyline(R.coords.slice(t.a,t.b+1),{color:'#ffffff',weight:3,dashArray:'2 8',interactive:false}).addTo(layers.route);
-  (S.trip?.stops||[]).forEach((s,i,arr)=>{const last=i===arr.length-1;L.circleMarker([s.lat,s.lon],{radius:last?9:7,color:'#fff',weight:3,fillColor:last?'#d6127e':'#13242e',fillOpacity:1}).bindTooltip(esc(s.label)).addTo(layers.marks)});
+  if(!D.on)addGrab(R);
+  (S.trip?.stops||[]).forEach((s,i,arr)=>{if(s.thru){thruMarker(s);return}const last=i===arr.length-1;L.circleMarker([s.lat,s.lon],{radius:last?9:7,color:'#fff',weight:3,fillColor:last?'#d6127e':'#13242e',fillOpacity:1}).bindTooltip(esc(s.label)).addTo(layers.marks)});
   /* a time bubble on every route option; tap one to choose that route */
   if(S.routes.length>1)S.routes.forEach((Q,i)=>{const sel=i===S.sel,tot=Q.cum[Q.cum.length-1];
     let at=Q.coords[Math.max(0,Q.cum.findIndex(c=>c>=tot*(.3+.2*(i%3))))];
@@ -620,6 +627,46 @@ function drawShields(){layers.shields.clearLayers();const R=S.routes[S.sel];if(!
       if(placed.some(q=>q.pt.distanceTo(pt)<(q.t===sh.t?160:70)))continue;placed.push({pt,t:sh.t});
       L.marker(p,{icon:L.divIcon({className:'shw',html:`<span class="sh ${sh.c}">${esc(sh.t)}</span>`,iconSize:[0,0]}),interactive:false,keyboard:false,zIndexOffset:200}).addTo(layers.shields)}}}
 map.on('zoomend',()=>drawShields());
+/* ---------- reshaping: pass-through points ---------- */
+function insertThru(ll,anchor){if(D.on)return toast('Reshape the route before you start driving');const R=S.routes[S.sel];if(!R)return;
+  if(S.prefs.engine!=='tt'&&S.stops.length>=5)return toast('This engine allows 3 stops or pass-through points. Remove one first, or use Live traffic.');
+  let idx=S.stops.length-1;for(let k=1;k<S.stops.length-1;k++){const st=S.stops[k];if(st.lat==null)continue;if(nearest(R,[st.lat,st.lon]).along>anchor){idx=k;break}}
+  S.stops.splice(idx,0,{label:'Pass-through point',lat:+ll[0].toFixed(6),lon:+ll[1].toFixed(6),thru:true});renderStops();toast('Reshaping your route…',1500);plan()}
+function labelThru(R){const labs=routeLabels(R);
+  S.stops.forEach(st=>{if(!st.thru)return;const n=nearest(R,[st.lat,st.lon]);const seg=labs.find(l=>l[0]<=n.i&&l[1]>=n.i);const sh=seg&&shieldOf(seg[2]);st.label='Via '+(sh?sh.t:'pass-through point')});
+  (S.trip?.stops||[]).forEach(t=>{if(!t.thru)return;const m=S.stops.find(x=>x.thru&&x.lat===t.lat&&x.lon===t.lon);if(m)t.label=m.label});renderStops()}
+function thruMarker(s){const m=L.marker([s.lat,s.lon],{icon:L.divIcon({className:'shw',html:'<span class="vd"></span>',iconSize:[0,0]}),draggable:!D.on,zIndexOffset:800,title:s.label});
+  const find=()=>S.stops.findIndex(x=>x.thru&&x.lat===s.lat&&x.lon===s.lon);
+  m.on('dragend',()=>{const k=find();if(k<0)return;const ll=m.getLatLng();Object.assign(S.stops[k],{lat:+ll.lat.toFixed(6),lon:+ll.lng.toFixed(6)});renderStops();plan()});
+  m.on('click',e=>{L.DomEvent.stop(e);const div=document.createElement('div');div.className='pop';
+    div.innerHTML='<b>'+esc(s.label)+'</b><p class="muted" style="margin:4px 0">Drag the diamond to move it.</p><button data-a="rm">Remove this point</button>';
+    const pop=L.popup({minWidth:200}).setLatLng(m.getLatLng()).setContent(div).openOn(map);
+    div.addEventListener('click',ev=>{if(ev.target.dataset.a!=='rm')return;map.closePopup(pop);const k=find();if(k>0){S.stops.splice(k,1);renderStops();plan()}})});
+  m.addTo(layers.marks)}
+function altMenu(i,latlng){const Q=S.routes[i],R=S.routes[S.sel],div=document.createElement('div');div.className='pop';
+  div.innerHTML='<b>'+esc(Q.label)+'</b> · '+esc(fmtDur(Q.time))+'<button data-a="pick" class="btn-p">Choose this route</button><button data-a="via">Route mine this way</button><p class="muted" style="margin:4px 0 0;font-size:13px">“Route mine this way” keeps your route and sends it along this road from here.</p>';
+  const pop=L.popup({minWidth:220}).setLatLng(latlng).setContent(div).openOn(map);
+  div.addEventListener('click',ev=>{const a=ev.target.dataset.a;if(!a)return;map.closePopup(pop);
+    if(a==='pick')return selectRoute(i);
+    const n=nearest(Q,[latlng.lat,latlng.lng]),c=Q.coords,pt=[c[n.i][0]+(c[Math.min(n.i+1,c.length-1)][0]-c[n.i][0])*n.t,c[n.i][1]+(c[Math.min(n.i+1,c.length-1)][1]-c[n.i][1])*n.t];
+    insertThru(pt,nearest(R,pt).along)})}
+/* press on your route and drag it onto another road; touch needs a short press first so normal panning still works */
+function addGrab(R){const g=L.polyline(R.coords,{color:'#000',weight:26,opacity:.01,className:'grab',bubblingMouseEvents:false}).addTo(layers.route);
+  const el=g.getElement&&g.getElement();if(!el||!el.addEventListener)return;
+  el.addEventListener('pointerdown',ev=>startReshape(ev,el,R));el.addEventListener('mousedown',ev=>{if(ev.button===0)ev.stopPropagation()})}
+function startReshape(ev,el,R){if(D.on||S.pickZone||(ev.pointerType==='mouse'&&ev.button!==0))return;
+  const st={x:ev.clientX,y:ev.clientY,along:0};let active=false,timer=null,ghost=null,band=null,anchor=null;const toLL=e=>map.mouseEventToLatLng(e);
+  const begin=()=>{active=true;S.reshaping=Date.now();map.dragging.disable();map.closePopup();const ll=toLL(ev),n=nearest(R,[ll.lat,ll.lng]);st.along=n.along;anchor=R.coords[n.i];
+    ghost=L.marker(ll,{icon:L.divIcon({className:'shw',html:'<span class="vd big"></span>',iconSize:[0,0]}),interactive:false}).addTo(layers.preview);
+    band=L.polyline([anchor,ll],{color:'#d6127e',weight:4,dashArray:'6 6',interactive:false}).addTo(layers.preview);
+    try{navigator.vibrate&&navigator.vibrate(15)}catch(e){}if(ev.pointerType!=='mouse')toast('Now drag onto the road you want',1800)};
+  const move=e=>{if(!active){if(Math.hypot(e.clientX-st.x,e.clientY-st.y)>8)done();return}
+    e.preventDefault();const ll=toLL(e);ghost.setLatLng(ll);band.setLatLngs([anchor,ll])};
+  const up=e=>{clearTimeout(timer);if(active){layers.preview.clearLayers();const moved=Math.hypot(e.clientX-st.x,e.clientY-st.y),ll=toLL(e);done();
+      if(moved>14)insertThru([ll.lat,ll.lng],st.along);else toast('Press on your route, then drag it onto another road',2500)}else done()};
+  function done(){clearTimeout(timer);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);if(!map.dragging.enabled())map.dragging.enable();S.reshaping=Date.now()}
+  document.addEventListener('pointermove',move,{passive:false});document.addEventListener('pointerup',up);document.addEventListener('pointercancel',up);
+  if(ev.pointerType==='mouse'){ev.preventDefault();ev.stopPropagation();begin()}else timer=setTimeout(begin,350)}
 function selectRoute(i){if(i===S.sel)return;S.sel=i;drawRoutes(false);renderRoutes();toast(S.routes[i].label+' — '+fmtDur(S.routes[i].time),2000)}
 function renderStrip(){const R=S.routes[S.sel];document.body.classList.toggle('hasroute',!!R);$('#sStart').classList.toggle('hidden',!R);
   if(!R){$('#sLabel').textContent='No route planned yet';$('#sTime').textContent='';$('#sSub').textContent='Plan a trip, then come back to the map.';$('#sRevise').textContent='Plan a route';return}
@@ -640,8 +687,8 @@ async function geocode(q){const c=S.me||[map.getCenter().lat,map.getCenter().lng
   throw new Error('Add a key in Settings to search for places')}
 function renderStops(){const n=S.stops.length;
   $('#stops').innerHTML=S.stops.map((s,i)=>{const first=!i,last=i===n-1;
-    return `<div class="stop"><span class="dot ${first?'':last?'b':'v'}"></span><input type="text" id="st${i}" data-i="${i}" value="${esc(s.label||'')}" placeholder="${first?'Start':last?'Destination':'Stop '+i}" autocomplete="off" enterkeyhint="search" aria-label="${first?'Start':last?'Destination':'Stop '+i}">
-    ${first?'<button class="x" data-loc aria-label="Use my location">◎</button>':(!last?`<button class="x" data-rm="${i}" aria-label="Remove stop">×</button>`:'')}<div class="sugg" id="sg${i}"></div></div>`}).join('')}
+    return `<div class="stop"><span class="dot ${first?'':last?'b':s.thru?'t':'v'}"></span><input type="text" id="st${i}" data-i="${i}" value="${esc(s.label||'')}" placeholder="${first?'Start':last?'Destination':'Stop '+i}" autocomplete="off" enterkeyhint="search" aria-label="${first?'Start':last?'Destination':s.thru?'Pass-through point':'Stop '+i}"${s.thru?' readonly':''}>
+    ${first?'<button class="x" data-loc aria-label="Use my location">◎</button>':(!last?`<button class="x" data-rm="${i}" aria-label="${s.thru?'Remove pass-through point':'Remove stop'}">×</button>`:'')}<div class="sugg" id="sg${i}"></div></div>`}).join('')}
 const suggest=debounce(async(i,q)=>{const box=$('#sg'+i);if(!box)return;if(q.length<3){box.classList.remove('on');return}
   try{const hits=await geocode(q);S.hits=hits;box.innerHTML=hits.map((h,k)=>`<button data-pick="${i}" data-k="${k}">${esc(h.label)}</button>`).join('')||'<div class="muted" style="padding:10px">No matches</div>';box.classList.add('on')}
   catch(e){box.innerHTML='<div class="muted" style="padding:10px">'+esc(e.message)+'</div>';box.classList.add('on')}},400);
@@ -649,7 +696,7 @@ $('#stops').addEventListener('input',e=>{const i=+e.target.dataset.i;if(isNaN(i)
 $('#stops').addEventListener('focusin',e=>{const i=+e.target.dataset.i;if(!isNaN(i)&&S.stops[i].cur){e.target.select()}});
 $('#stops').addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;
   if(t.dataset.pick!=null){const h=S.hits[+t.dataset.k];Object.assign(S.stops[+t.dataset.pick],{label:h.label,lat:h.lat,lon:h.lon,cur:false});renderStops()}
-  else if(t.dataset.rm!=null){S.stops.splice(+t.dataset.rm,1);renderStops()}
+  else if(t.dataset.rm!=null){const was=S.stops[+t.dataset.rm];S.stops.splice(+t.dataset.rm,1);renderStops();if(was&&was.thru&&S.routes.length)plan()}
   else if(t.hasAttribute('data-loc')){Object.assign(S.stops[0],{label:'My location',cur:true,lat:null,lon:null});renderStops();myPos().then(p=>map.setView(p,12)).catch(e=>toast(e.message))}});
 $('#stops').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.target.blur();plan()}});
 document.addEventListener('click',e=>{if(!e.target.closest('.stop'))document.querySelectorAll('.sugg.on').forEach(x=>x.classList.remove('on'))});
@@ -679,7 +726,7 @@ function addZone(ll,r){S.prefs.zones.push({lat:+ll[0].toFixed(5),lon:+ll[1].toFi
   L.circle(ll,{radius:r,color:'#b71c1c',weight:1.5,dashArray:'4 6',fillOpacity:.06,interactive:false}).addTo(layers.zones);toast('Avoid zone added — re-plan to use it')}
 $('#zoneAdd').addEventListener('click',()=>{S.pickZone=true;toast('Tap the map where you want to avoid');if(innerWidth<900)closeSheet()});
 map.on('click',e=>{if(!S.pickZone)return;S.pickZone=false;addZone([e.latlng.lat,e.latlng.lng],+$('#zoneR').value);showTab('roads')});
-map.on('contextmenu',e=>{const ll=[e.latlng.lat,e.latlng.lng],div=document.createElement('div');div.className='pop';
+map.on('contextmenu',e=>{if(Date.now()-(S.reshaping||0)<1500)return;const ll=[e.latlng.lat,e.latlng.lng],div=document.createElement('div');div.className='pop';
   div.innerHTML='<b>'+ll[0].toFixed(4)+', '+ll[1].toFixed(4)+'</b><button data-a="go" class="btn-p">Go here</button><button data-a="stop">Add as a stop</button><button data-a="zone">Avoid this area (5 mi)</button>';
   const pop=L.popup({minWidth:200}).setLatLng(e.latlng).setContent(div).openOn(map);
   div.addEventListener('click',ev=>{const a=ev.target.dataset.a;if(!a)return;map.closePopup(pop);const st={label:ll[0].toFixed(5)+', '+ll[1].toFixed(5),lat:ll[0],lon:ll[1]};
@@ -761,7 +808,7 @@ function onPos(pos){const p=[pos.coords.latitude,pos.coords.longitude];S.me=p;me
   const tol=Math.min(160,60+(pos.coords.accuracy||30));
   if(n.d>tol)D.off++;else{D.off=0;D.idx=n.i;D.along=n.along}
   if(D.off>=3&&Date.now()-D.lastRe>20000){D.lastRe=Date.now();D.off=0;reroute('Off route — recalculating')}
-  const nxt=S.trip.stops[S.trip.next];if(nxt&&S.trip.next<S.trip.stops.length-1&&hav(p,[nxt.lat,nxt.lon])<150){S.trip.next++;speak('Reached '+nxt.label);toast('Reached '+nxt.label)}
+  const nxt=S.trip.stops[S.trip.next];if(nxt&&S.trip.next<S.trip.stops.length-1&&hav(p,[nxt.lat,nxt.lon])<(nxt.thru?400:150)){S.trip.next++;if(!nxt.thru){speak('Reached '+nxt.label);toast('Reached '+nxt.label)}}
   if(D.follow)map.setView(p,Math.max(map.getZoom(),14),{animate:true});
   updateBanner(pos.coords.speed||0)}
 function updateBanner(speed){const R=S.routes[S.sel];if(!R)return;const tot=R.cum[R.cum.length-1],rem=Math.max(0,tot-D.along);
@@ -839,16 +886,16 @@ $('#exList').addEventListener('click',async e=>{const b=e.target.closest('button
 /* ---------- recent trips: the last 5 plans, kept automatically ---------- */
 const prefSnap=()=>{const{cls,tol,cityMin,towns,gravel,tolls,ferries,engine,preset}=S.prefs;return{cls:{...cls},tol,cityMin,towns,gravel,tolls,ferries,engine,preset}};
 const short=l=>String(l||'').split(',')[0].trim()||'?';
-function recordRecent(){const stops=S.stops.filter((x,i,a)=>x.cur||x.lat!=null||i===0||i===a.length-1).map(x=>x.cur?{cur:true,label:'My location'}:{label:String(x.label||''),lat:+x.lat,lon:+x.lon});
+function recordRecent(){const stops=S.stops.filter((x,i,a)=>x.cur||x.lat!=null||i===0||i===a.length-1).map(x=>x.cur?{cur:true,label:'My location'}:{label:String(x.label||''),lat:+x.lat,lon:+x.lon,thru:!!x.thru});
   if(stops.length<2||stops.some(x=>!x.cur&&!isFinite(x.lat)))return;
-  const key=JSON.stringify(stops.map(x=>x.cur?'me':x.lat.toFixed(4)+','+x.lon.toFixed(4)));
+  const key=JSON.stringify(stops.map(x=>x.cur?'me':(x.thru?'v':'')+x.lat.toFixed(4)+','+x.lon.toFixed(4)));
   S.recent=S.recent.filter(r=>r.key!==key);S.recent.unshift({key,at:Date.now(),name:stops.map(x=>short(x.label)).join(' → '),stops,prefs:prefSnap()});
   S.recent=S.recent.slice(0,5);store.set('recent',S.recent);renderRecent()}
 function ago(t){const m=Math.round((Date.now()-t)/60000);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':new Date(t).toLocaleDateString([], {month:'short',day:'numeric'})}
 function renderRecent(){$('#recent').innerHTML=S.recent.length?'<h3>Recent trips</h3>'+S.recent.map((t,i)=>`<div class="item"><div class="h">${esc(t.name)}<span>${esc(ago(t.at))}</span></div>
   <div class="d">${esc(PRESETS[t.prefs.preset]?.name||'Custom roads')} · ${esc({auto:'Auto engine',gh:'Road style',tt:'Live traffic'}[t.prefs.engine]||'Auto engine')}${+t.prefs.cityMin?' · bypassing cities':''}</div>
   <div class="row"><button data-rgo="${i}" class="btn-p">Plan again</button><button data-redit="${i}">Edit</button><button data-rsave="${i}">Save</button><button data-rdel="${i}" aria-label="Remove">Remove</button></div></div>`).join(''):''}
-function loadTrip(t){S.stops=t.stops.map(x=>x.cur?{label:'My location',cur:true}:{label:x.label,lat:x.lat,lon:x.lon});Object.assign(S.prefs,t.prefs,{cls:{...S.prefs.cls,...(t.prefs.cls||{})}});saveP();renderStops();renderRoads()}
+function loadTrip(t){S.stops=t.stops.map(x=>x.cur?{label:'My location',cur:true}:{label:x.label,lat:x.lat,lon:x.lon,thru:!!x.thru});Object.assign(S.prefs,t.prefs,{cls:{...S.prefs.cls,...(t.prefs.cls||{})}});saveP();renderStops();renderRoads()}
 $('#recent').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
   if(d.rgo!=null){loadTrip(S.recent[+d.rgo]);plan()}
   else if(d.redit!=null){loadTrip(S.recent[+d.redit]);$('.body').scrollTop=0;toast('Loaded — change anything, then tap Plan route')}
@@ -859,7 +906,7 @@ $('#saved').addEventListener('click',e=>{const b=e.target.closest('button');if(!
   if(b.dataset.load!=null){loadTrip(S.saved[+b.dataset.load]);plan()}
   else if(b.dataset.del!=null){S.saved.splice(+b.dataset.del,1);store.set('saved',S.saved);renderSaved()}});
 $('#saveBtn').addEventListener('click',()=>{if(!S.trip)return;const st=S.trip.stops;const name=st[0].label.split(',')[0]+' → '+st[st.length-1].label.split(',')[0];
-  const{cls,tol,cityMin,towns,gravel,tolls,ferries,engine,preset}=S.prefs;S.saved.unshift({name,stops:st.map(s=>({label:s.label,lat:s.lat,lon:s.lon})),prefs:{cls:{...cls},tol,cityMin,towns,gravel,tolls,ferries,engine,preset}});
+  const{cls,tol,cityMin,towns,gravel,tolls,ferries,engine,preset}=S.prefs;S.saved.unshift({name,stops:st.map(s=>({label:s.label,lat:s.lat,lon:s.lon,thru:!!s.thru})),prefs:{cls:{...cls},tol,cityMin,towns,gravel,tolls,ferries,engine,preset}});
   S.saved=S.saved.slice(0,25);store.set('saved',S.saved);renderSaved();toast('Saved “'+name+'”')});
 
 /* ---------- settings ---------- */
@@ -949,7 +996,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-11-30.9';
+const APP_VERSION='2026-11-30.10';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
