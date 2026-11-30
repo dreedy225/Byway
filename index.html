@@ -264,7 +264,7 @@ body.driving.sheetup #banner{display:none}
 </div>
 
 <div class="modal" id="setModal" role="dialog" aria-modal="true" aria-labelledby="setH"><div class="box">
-  <h2 id="setH">Settings</h2>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:-18px;background:var(--panel);padding:6px 0;z-index:2"><h2 id="setH" style="margin:0">Settings</h2><button id="setClose" class="btn-d" aria-label="Close settings">Close</button></div>
   <p class="muted" id="setIntro">Byway uses two free services. Keys are stored only in this browser on this phone.</p>
   <label for="kGh">GraphHopper key (road-style routing)</label>
   <input type="password" id="kGh" autocomplete="off" spellcheck="false">
@@ -277,7 +277,7 @@ body.driving.sheetup #banner{display:none}
   <label class="chk"><input type="checkbox" id="alts"> Show alternative routes</label>
   <label for="baseSel">Map</label>
   <select id="baseSel"><option value="auto">TomTom when a key is set</option><option value="osm">OpenStreetMap</option></select>
-  <div class="row" style="margin-top:16px"><button id="testKeys">Test keys</button><button id="setSave" class="btn-p">Save</button></div>
+  <div class="row" style="margin-top:16px"><button id="testKeys">Test keys</button><button id="setSave" class="btn-p">Save and close</button></div>
   <p class="muted" id="testOut"></p>
   <h3 style="margin-top:22px">App version</h3>
   <div class="row"><span class="muted" id="verLine"></span><button id="verCheck" style="flex:0 0 auto">Check for update</button></div>
@@ -813,6 +813,8 @@ $('#testKeys').addEventListener('click',async()=>{const out=$('#testOut'),gh=$('
   if(tt){try{await getJSON('https://api.tomtom.com/search/2/search/Kentucky.json?'+new URLSearchParams({key:tt,limit:'1'}));r.push('TomTom: working')}catch(e){r.push('TomTom: '+e.message)}}
   out.textContent=r.join(' · ')||'Enter a key first'});
 $('#setModal').addEventListener('click',e=>{if(e.target.id==='setModal')$('#setModal').classList.remove('on')});
+$('#setClose').addEventListener('click',()=>$('#setSave').click());
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#setModal').classList.contains('on'))$('#setModal').classList.remove('on')});
 
 /* ---------- backup: export / import ---------- */
 function makeBackup(){const data={app:'byway',v:1,made:new Date().toISOString(),prefs:S.prefs,saved:S.saved};if($('#bkKeys').checked)data.keys=S.keys;
@@ -881,7 +883,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-11-30.5';
+const APP_VERSION='2026-11-30.6';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
