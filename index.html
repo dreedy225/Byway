@@ -190,6 +190,7 @@ body.driving.sheetup #banner{display:none}
         <a id="gmaps" target="_blank" rel="noopener">Google Maps</a>
         <a id="amaps" target="_blank" rel="noopener">Apple Maps</a>
       </div>
+      <div id="recent"></div>
       <div id="saved"></div>
     </div>
     <!-- ROADS -->
@@ -363,7 +364,7 @@ const EX=[
 /* ---------- state ---------- */
 const DEF={engine:'auto',preset:'modern',cls:{...PRESETS.modern.cls},tol:50,cityMin:250,towns:false,gravel:true,tolls:false,ferries:false,zones:[],voice:true,autoTraffic:true,alertMin:5,alts:true,base:'auto',traffic:false,exCats:['scenic','history','attr','drink']};
 const S={keys:store.get('keys',{gh:'',tt:''}),prefs:Object.assign({},DEF,store.get('prefs',{})),stops:[{label:'My location',cur:true},{label:''}],
-  routes:[],sel:0,ref:null,trip:null,tempAvoids:[],lastAvoids:[],me:null,saved:store.get('saved',[]),paused:store.get('paused',null),incs:[],places:[],pickZone:false};
+  routes:[],sel:0,ref:null,trip:null,tempAvoids:[],lastAvoids:[],me:null,saved:store.get('saved',[]),recent:store.get('recent',[]),paused:store.get('paused',null),incs:[],places:[],pickZone:false};
 const D={on:false};
 const saveP=()=>store.set('prefs',S.prefs);
 if(!store.get('autoEng',0)){S.prefs.engine='auto';store.set('autoEng',1);saveP()}
@@ -514,7 +515,7 @@ async function computeRoutes(stops,{alts=S.prefs.alts,ref=true}={}){
 async function plan(){const b=$('#planBtn');b.disabled=true;b.textContent='Planning…';$('#notes').innerHTML='';
   try{const stops=await resolveStops();S.tempAvoids=[];S.incs=[];renderIncs();
     S.routes=await computeRoutes(stops);S.sel=0;S.trip={stops,next:1};{const r0=S.routes[0],rf=S.ref;if(rf&&(Math.abs(rf.time-r0.time)>60||Math.abs(rf.dist-r0.dist)>1000)){rf.label='Fastest (for comparison)';rf.isRef=true;S.routes.push(rf)}}
-    drawRoutes(true);renderRoutes();if(innerWidth<900)closeSheet()}
+    drawRoutes(true);renderRoutes();recordRecent();if(innerWidth<900)closeSheet()}
   catch(e){note(e.message);S.routes.length||renderRoutes()}
   finally{b.disabled=false;b.textContent='Plan route'}}
 function topRefs(R){const m={};for(const [a,b,r] of R.refs||[]){if(!r)continue;const k=String(r).split(';')[0];m[k]=(m[k]||0)+R.cum[b]-R.cum[a]}
@@ -791,9 +792,27 @@ $('#exList').addEventListener('click',async e=>{const b=e.target.closest('button
   else if(b.dataset.ppause!=null){await addTripStop(st);toast('Heading to '+p.name+'. Tap Pause when you arrive.');backToDrive()}});
 
 /* ---------- saved trips ---------- */
+/* ---------- recent trips: the last 5 plans, kept automatically ---------- */
+const prefSnap=()=>{const{cls,tol,cityMin,towns,gravel,tolls,ferries,engine,preset}=S.prefs;return{cls:{...cls},tol,cityMin,towns,gravel,tolls,ferries,engine,preset}};
+const short=l=>String(l||'').split(',')[0].trim()||'?';
+function recordRecent(){const stops=S.stops.filter((x,i,a)=>x.cur||x.lat!=null||i===0||i===a.length-1).map(x=>x.cur?{cur:true,label:'My location'}:{label:String(x.label||''),lat:+x.lat,lon:+x.lon});
+  if(stops.length<2||stops.some(x=>!x.cur&&!isFinite(x.lat)))return;
+  const key=JSON.stringify(stops.map(x=>x.cur?'me':x.lat.toFixed(4)+','+x.lon.toFixed(4)));
+  S.recent=S.recent.filter(r=>r.key!==key);S.recent.unshift({key,at:Date.now(),name:stops.map(x=>short(x.label)).join(' → '),stops,prefs:prefSnap()});
+  S.recent=S.recent.slice(0,5);store.set('recent',S.recent);renderRecent()}
+function ago(t){const m=Math.round((Date.now()-t)/60000);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':new Date(t).toLocaleDateString([], {month:'short',day:'numeric'})}
+function renderRecent(){$('#recent').innerHTML=S.recent.length?'<h3>Recent trips</h3>'+S.recent.map((t,i)=>`<div class="item"><div class="h">${esc(t.name)}<span>${esc(ago(t.at))}</span></div>
+  <div class="d">${esc(PRESETS[t.prefs.preset]?.name||'Custom roads')} · ${esc({auto:'Auto engine',gh:'Road style',tt:'Live traffic'}[t.prefs.engine]||'Auto engine')}${+t.prefs.cityMin?' · bypassing cities':''}</div>
+  <div class="row"><button data-rgo="${i}" class="btn-p">Plan again</button><button data-redit="${i}">Edit</button><button data-rsave="${i}">Save</button><button data-rdel="${i}" aria-label="Remove">Remove</button></div></div>`).join(''):''}
+function loadTrip(t){S.stops=t.stops.map(x=>x.cur?{label:'My location',cur:true}:{label:x.label,lat:x.lat,lon:x.lon});Object.assign(S.prefs,t.prefs,{cls:{...S.prefs.cls,...(t.prefs.cls||{})}});saveP();renderStops();renderRoads()}
+$('#recent').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.rgo!=null){loadTrip(S.recent[+d.rgo]);plan()}
+  else if(d.redit!=null){loadTrip(S.recent[+d.redit]);$('.body').scrollTop=0;toast('Loaded — change anything, then tap Plan route')}
+  else if(d.rsave!=null){const t=S.recent[+d.rsave];S.saved.unshift({name:t.name,stops:t.stops.map(x=>({...x})),prefs:{...t.prefs,cls:{...t.prefs.cls}}});S.saved=S.saved.slice(0,25);store.set('saved',S.saved);renderSaved();toast('Saved “'+t.name+'”')}
+  else if(d.rdel!=null){S.recent.splice(+d.rdel,1);store.set('recent',S.recent);renderRecent()}});
 function renderSaved(){$('#saved').innerHTML=S.saved.length?'<h3>Saved trips</h3>'+S.saved.map((t,i)=>`<div class="item"><div class="h">${esc(t.name)}<span>${esc(PRESETS[t.prefs.preset]?.name||'Custom')}</span></div><div class="row"><button data-load="${i}">Load</button><button data-del="${i}">Delete</button></div></div>`).join(''):''}
 $('#saved').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.load!=null){const t=S.saved[+b.dataset.load];S.stops=t.stops.map(s=>({...s}));Object.assign(S.prefs,t.prefs);saveP();renderStops();renderRoads();plan()}
+  if(b.dataset.load!=null){loadTrip(S.saved[+b.dataset.load]);plan()}
   else if(b.dataset.del!=null){S.saved.splice(+b.dataset.del,1);store.set('saved',S.saved);renderSaved()}});
 $('#saveBtn').addEventListener('click',()=>{if(!S.trip)return;const st=S.trip.stops;const name=st[0].label.split(',')[0]+' → '+st[st.length-1].label.split(',')[0];
   const{cls,tol,cityMin,towns,gravel,tolls,ferries,engine,preset}=S.prefs;S.saved.unshift({name,stops:st.map(s=>({label:s.label,lat:s.lat,lon:s.lon})),prefs:{cls:{...cls},tol,cityMin,towns,gravel,tolls,ferries,engine,preset}});
@@ -817,7 +836,7 @@ $('#setClose').addEventListener('click',()=>$('#setSave').click());
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#setModal').classList.contains('on'))$('#setModal').classList.remove('on')});
 
 /* ---------- backup: export / import ---------- */
-function makeBackup(){const data={app:'byway',v:1,made:new Date().toISOString(),prefs:S.prefs,saved:S.saved};if($('#bkKeys').checked)data.keys=S.keys;
+function makeBackup(){const data={app:'byway',v:1,made:new Date().toISOString(),prefs:S.prefs,saved:S.saved,recent:S.recent};if($('#bkKeys').checked)data.keys=S.keys;
   return 'BYWAY1:'+btoa(unescape(encodeURIComponent(JSON.stringify(data))))+':END'}
 function readBackup(txt){txt=String(txt||'').trim();if(!txt)throw new Error('Paste a backup first');
   let json=txt;const m=txt.match(/BYWAY1:([A-Za-z0-9+/=\s]+?):END/)||txt.match(/BYWAY1:([A-Za-z0-9+/=]+)/);
@@ -831,10 +850,13 @@ function applyBackup(d){const out=[];
     p.exCats=Array.isArray(d.prefs.exCats)?d.prefs.exCats.filter(k=>EX.some(c=>c.k===k)):DEF.exCats;
     for(const k of Object.keys(p))if(!(k in DEF))delete p[k];S.prefs=p;saveP();out.push('settings'+(p.zones.length?' and '+p.zones.length+' avoid zone'+(p.zones.length>1?'s':''):''))}
   if(Array.isArray(d.saved)){const have=new Set(S.saved.map(t=>t.name+JSON.stringify(t.stops)));let n=0;
-    for(const t of d.saved){if(!t||!Array.isArray(t.stops)||t.stops.some(s=>!s||!isFinite(s.lat)||!isFinite(s.lon)))continue;
-      const tr={name:String(t.name||'Saved trip'),stops:t.stops.map(s=>({label:String(s.label||''),lat:+s.lat,lon:+s.lon})),prefs:Object.assign({},t.prefs||{})};
+    for(const t of d.saved){if(!t||!Array.isArray(t.stops)||t.stops.some(s=>!s||!s.cur&&(!isFinite(s.lat)||!isFinite(s.lon))))continue;
+      const tr={name:String(t.name||'Saved trip'),stops:t.stops.map(s=>s.cur?{cur:true,label:'My location'}:{label:String(s.label||''),lat:+s.lat,lon:+s.lon}),prefs:Object.assign({},t.prefs||{})};
       const k=tr.name+JSON.stringify(tr.stops);if(have.has(k))continue;have.add(k);S.saved.push(tr);n++}
     S.saved=S.saved.slice(0,50);store.set('saved',S.saved);out.push(n+' saved trip'+(n===1?'':'s'))}
+  if(Array.isArray(d.recent)&&!S.recent.length){S.recent=d.recent.filter(t=>t&&Array.isArray(t.stops)&&t.stops.length>1&&t.stops.every(x=>x&&(x.cur||isFinite(x.lat)&&isFinite(x.lon)))).slice(0,5)
+      .map(t=>({key:String(t.key||Math.random()),at:+t.at||Date.now(),name:String(t.name||'Trip'),stops:t.stops.map(x=>x.cur?{cur:true,label:'My location'}:{label:String(x.label||''),lat:+x.lat,lon:+x.lon}),prefs:Object.assign({},t.prefs||{})}));
+    store.set('recent',S.recent);renderRecent();if(S.recent.length)out.push(S.recent.length+' recent trip'+(S.recent.length>1?'s':''))}
   $('#voice').checked=S.prefs.voice;$('#alts').checked=S.prefs.alts;$('#baseSel').value=S.prefs.base;
   $('#trafLayer').checked=S.prefs.traffic;$('#autoTraf').checked=S.prefs.autoTraffic;$('#alertMin').value=String(S.prefs.alertMin);
   setBase();renderRoads();renderExCats();renderSaved();return out}
@@ -883,7 +905,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-11-30.6';
+const APP_VERSION='2026-11-30.7';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
@@ -899,7 +921,8 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 
 /* ---------- start ---------- */
 $('#trafLayer').checked=S.prefs.traffic;$('#autoTraf').checked=S.prefs.autoTraffic;$('#alertMin').value=String(S.prefs.alertMin);
-setBase();renderStops();renderRoads();renderExCats();renderSaved();renderPaused();
+if(S.recent[0])S.stops=S.recent[0].stops.map(x=>x.cur?{label:'My location',cur:true}:{label:x.label,lat:x.lat,lon:x.lon});
+setBase();renderStops();renderRoads();renderExCats();renderRecent();renderSaved();renderPaused();
 if(!S.keys.gh&&!S.keys.tt)openSettings(true);
 if(navigator.permissions&&navigator.permissions.query){navigator.permissions.query({name:'geolocation'}).then(r=>{if(r.state==='granted')myPos().then(p=>{if(!store.get('view',null))map.setView(p,10)}).catch(()=>{})}).catch(()=>{})}
 }
