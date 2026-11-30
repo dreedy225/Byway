@@ -156,6 +156,23 @@ body.driving.sheetup #banner{display:none}
 .pop button{display:block;width:100%;margin:4px 0;min-height:40px}
 .hidden{display:none!important}
 @media(prefers-reduced-motion:reduce){#sheet{transition:none}}
+#launch{position:fixed;inset:0;z-index:1500;background:var(--land);display:none;overflow-y:auto;padding:calc(20px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom))}
+#launch.on{display:block}
+#launch .wrap{max-width:520px;margin:0 auto;display:flex;flex-direction:column;min-height:100%;gap:18px}
+#launch .art{position:relative;width:100%;aspect-ratio:4/3;max-height:42vh;border-radius:18px;overflow:hidden;background:var(--sea)}
+#launch .art svg{position:absolute;inset:0;width:100%;height:100%}
+#launch .kick{font-size:17px;color:var(--muted);margin:0}
+#launch h1{font-size:clamp(40px,11vw,56px);line-height:1.02;margin:2px 0 0;font-weight:800;letter-spacing:-.02em;text-wrap:balance}
+#launch h1 span{color:var(--mag)}
+#launch .tag{font-size:19px;line-height:1.4;margin:0;max-width:30em}
+#launch .go{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:4px}
+#launch .go button{min-height:54px;font-size:17px}
+#launch .go .solo{grid-column:1/-1}
+#launch .resume{background:color-mix(in srgb,var(--mag) 10%,var(--card));border:1px solid var(--mag);border-radius:14px;padding:12px 14px}
+#launch .resume button{width:100%;margin-top:8px}
+#launch .foot{margin-top:auto;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+@media(prefers-reduced-motion:no-preference){#launch .route{stroke-dasharray:1400;stroke-dashoffset:1400;animation:draw 1.6s .2s ease-out forwards}}
+@keyframes draw{to{stroke-dashoffset:0}}
 </style>
 </head>
 <body class="sheetup">
@@ -168,6 +185,28 @@ body.driving.sheetup #banner{display:none}
 <div id="alert" role="alert"></div>
 <button id="recenter" class="btn-d">Recenter</button>
 <div id="toast" role="status"></div>
+
+<section id="launch" role="dialog" aria-modal="true" aria-labelledby="launchH"><div class="wrap">
+  <div class="art" aria-hidden="true"><svg viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice">
+    <rect width="400" height="300" fill="var(--land)"/>
+    <path d="M0 230 C60 210 90 250 150 236 S260 190 400 214 V300 H0Z" fill="color-mix(in srgb,var(--ok) 14%,var(--land))"/>
+    <path d="M250 0 C240 50 300 70 330 120 S360 200 400 210 V0Z" fill="var(--sea)" opacity=".9"/>
+    <g fill="none" stroke="var(--brown)" stroke-width="1" opacity=".35"><path d="M20 60 C80 40 140 70 200 50 S320 30 380 60"/><path d="M10 100 C90 80 150 110 210 92 S330 70 390 100"/><path d="M30 140 C100 120 160 150 220 130"/></g>
+    <g fill="none" stroke="var(--line)" stroke-linecap="round"><path d="M0 36 H400" stroke-width="9"/><path d="M60 0 V300" stroke-width="5"/><path d="M180 300 L230 0" stroke-width="5"/><path d="M0 180 C120 175 250 160 400 150" stroke-width="5"/></g>
+    <path d="M0 36 H400" stroke="#c62828" stroke-width="3" opacity=".35" stroke-dasharray="2 10"/>
+    <path class="route" d="M30 280 C70 230 60 190 110 170 S190 150 210 120 S250 60 300 64 S370 40 385 20" fill="none" stroke="#13242e" stroke-width="13" stroke-linecap="round"/>
+    <path class="route" d="M30 280 C70 230 60 190 110 170 S190 150 210 120 S250 60 300 64 S370 40 385 20" fill="none" stroke="var(--mag)" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="30" cy="280" r="8" fill="#13242e" stroke="#fff" stroke-width="3"/><circle cx="385" cy="20" r="9" fill="var(--mag)" stroke="#fff" stroke-width="3"/>
+    <g font-family="Overpass,system-ui,sans-serif" font-weight="800" font-size="13"><rect x="92" y="186" width="60" height="22" rx="5" fill="#fff" stroke="#111" stroke-width="2.5"/><text x="122" y="202" text-anchor="middle" fill="#111">US 127</text>
+    <rect x="232" y="78" width="58" height="22" rx="11" fill="#fff" stroke="#2f7d4f" stroke-width="2.5"/><text x="261" y="94" text-anchor="middle" fill="#111">KY 152</text>
+    <g opacity=".6"><rect x="104" y="25" width="40" height="22" rx="5" fill="#1d4f91" stroke="#fff" stroke-width="2"/><text x="124" y="41" text-anchor="middle" fill="#fff">I-64</text></g></g>
+  </svg></div>
+  <div><p class="kick">Welcome to</p><h1 id="launchH">By<span>way</span></h1></div>
+  <p class="tag">Scenic route planning on divided highways and modern two-lane roads, without the interstate tie-ups.</p>
+  <div id="launchResume"></div>
+  <div class="go"><button id="lPlan" class="btn-p">Plan a route</button><button id="lRecent">Recent trips</button></div>
+  <div class="foot"><label class="chk"><input type="checkbox" id="lHide"> Don't show at start</label><span class="muted" id="lVer"></span></div>
+</div></section>
 
 <section id="sheet">
   <div class="hdr"><div class="brand" id="paneTitle">Plan a route</div>
@@ -276,6 +315,7 @@ body.driving.sheetup #banner{display:none}
   <div class="note" style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span>Road types, city bypasses and the routing engine are on the Roads screen.</span><button id="setRoads" style="flex:none">Open Roads</button></div>
   <label class="chk"><input type="checkbox" id="voice"> Spoken directions</label>
   <label class="chk"><input type="checkbox" id="alts"> Show alternative routes</label>
+  <label class="chk"><input type="checkbox" id="launchSet"> Show the welcome page at start</label>
   <label for="baseSel">Map</label>
   <select id="baseSel"><option value="auto">TomTom when a key is set</option><option value="osm">OpenStreetMap</option></select>
   <div class="row" style="margin-top:16px"><button id="testKeys">Test keys</button><button id="setSave" class="btn-p">Save and close</button></div>
@@ -362,7 +402,7 @@ const EX=[
  {k:'eats',name:'Local eats',q:['nwr["amenity"~"^(restaurant|cafe|ice_cream)$"]["name"][!"brand"][!"brand:wikidata"]'],color:'#d6127e'}];
 
 /* ---------- state ---------- */
-const DEF={engine:'auto',preset:'modern',cls:{...PRESETS.modern.cls},tol:50,cityMin:250,towns:false,gravel:true,tolls:false,ferries:false,zones:[],voice:true,autoTraffic:true,alertMin:5,alts:true,base:'auto',traffic:false,exCats:['scenic','history','attr','drink']};
+const DEF={showLaunch:true,engine:'auto',preset:'modern',cls:{...PRESETS.modern.cls},tol:50,cityMin:250,towns:false,gravel:true,tolls:false,ferries:false,zones:[],voice:true,autoTraffic:true,alertMin:5,alts:true,base:'auto',traffic:false,exCats:['scenic','history','attr','drink']};
 const S={keys:store.get('keys',{gh:'',tt:''}),prefs:Object.assign({},DEF,store.get('prefs',{})),stops:[{label:'My location',cur:true},{label:''}],
   routes:[],sel:0,ref:null,trip:null,tempAvoids:[],lastAvoids:[],me:null,saved:store.get('saved',[]),recent:store.get('recent',[]),paused:store.get('paused',null),incs:[],places:[],pickZone:false};
 const D={on:false};
@@ -823,10 +863,10 @@ $('#saveBtn').addEventListener('click',()=>{if(!S.trip)return;const st=S.trip.st
   S.saved=S.saved.slice(0,25);store.set('saved',S.saved);renderSaved();toast('Saved “'+name+'”')});
 
 /* ---------- settings ---------- */
-function openSettings(first){$('#kGh').value=S.keys.gh;$('#kTt').value=S.keys.tt;$('#voice').checked=S.prefs.voice;$('#alts').checked=S.prefs.alts;$('#baseSel').value=S.prefs.base;$('#testOut').textContent='';
+function openSettings(first){$('#launchSet').checked=S.prefs.showLaunch!==false;$('#kGh').value=S.keys.gh;$('#kTt').value=S.keys.tt;$('#voice').checked=S.prefs.voice;$('#alts').checked=S.prefs.alts;$('#baseSel').value=S.prefs.base;$('#testOut').textContent='';
   $('#setIntro').textContent=first?'Welcome. Byway needs two free keys: GraphHopper plans routes by road type, and TomTom adds live traffic, search and maps. They are stored only in this browser on this phone.':'Keys are stored only in this browser on this phone.';$('#setModal').classList.add('on')}
 $('#openSet').addEventListener('click',e=>{e.stopPropagation();openSettings(false)});
-$('#setSave').addEventListener('click',()=>{if($('#kGh').value.trim()!==S.keys.gh)store.set('ghNoFlex',0);S.keys={gh:$('#kGh').value.trim(),tt:$('#kTt').value.trim()};store.set('keys',S.keys);S.prefs.voice=$('#voice').checked;S.prefs.alts=$('#alts').checked;S.prefs.base=$('#baseSel').value;saveP();setBase();$('#setModal').classList.remove('on')});
+$('#setSave').addEventListener('click',()=>{if($('#kGh').value.trim()!==S.keys.gh)store.set('ghNoFlex',0);S.keys={gh:$('#kGh').value.trim(),tt:$('#kTt').value.trim()};store.set('keys',S.keys);S.prefs.voice=$('#voice').checked;S.prefs.alts=$('#alts').checked;S.prefs.showLaunch=$('#launchSet').checked;S.prefs.base=$('#baseSel').value;saveP();setBase();$('#setModal').classList.remove('on')});
 $('#testKeys').addEventListener('click',async()=>{const out=$('#testOut'),gh=$('#kGh').value.trim(),tt=$('#kTt').value.trim();out.textContent='Testing…';const r=[];
   if(gh){try{await getJSON('https://graphhopper.com/api/1/route?'+new URLSearchParams({key:gh,point:'38.0,-84.5',profile:'car',calc_points:'false'})+'&point=38.1,-84.6');
       let flex='road preferences allowed';
@@ -909,7 +949,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-11-30.8';
+const APP_VERSION='2026-11-30.9';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
@@ -923,11 +963,25 @@ $('#verCheck').onclick=()=>{$('#verLine').textContent='Checking…';checkUpdate(
 setTimeout(()=>checkUpdate(false),4000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!D.on)checkUpdate(false)});
 
+/* ---------- launch page ---------- */
+function openLaunch(){const p=S.paused,dest=p&&p.stops[p.stops.length-1];
+  $('#launchResume').innerHTML=p?`<div class="resume"><b>Trip paused</b> at ${esc(new Date(p.at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}))}${dest?' — heading to '+esc(dest.label):''}.<button id="lResume" class="btn-p">Resume paused trip</button></div>`:'';
+  $('#lRecent').classList.toggle('hidden',!S.recent.length);$('#lPlan').classList.toggle('solo',!S.recent.length);
+  $('#lHide').checked=S.prefs.showLaunch===false;$('#lVer').textContent='Version '+APP_VERSION;
+  $('#launch').classList.add('on')}
+function closeLaunch(){$('#launch').classList.remove('on')}
+$('#lHide').addEventListener('change',e=>{S.prefs.showLaunch=!e.target.checked;saveP();if(e.target.checked)toast('Turn it back on in Settings')});
+$('#lPlan').addEventListener('click',()=>{closeLaunch();showTab('plan')});
+$('#lRecent').addEventListener('click',()=>{closeLaunch();showTab('plan');setTimeout(()=>$('#recent').scrollIntoView({block:'start'}),40)});
+$('#launchResume').addEventListener('click',e=>{if(e.target.id==='lResume'){closeLaunch();resumeTrip()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#launch').classList.contains('on')){closeLaunch();showTab('plan')}});
+
 /* ---------- start ---------- */
 $('#trafLayer').checked=S.prefs.traffic;$('#autoTraf').checked=S.prefs.autoTraffic;$('#alertMin').value=String(S.prefs.alertMin);
 if(S.recent[0])S.stops=S.recent[0].stops.map(x=>x.cur?{label:'My location',cur:true}:{label:x.label,lat:x.lat,lon:x.lon});
 setBase();renderStops();renderRoads();renderExCats();renderRecent();renderSaved();renderPaused();
 if(!S.keys.gh&&!S.keys.tt)openSettings(true);
+else if(S.prefs.showLaunch!==false)openLaunch();
 if(navigator.permissions&&navigator.permissions.query){navigator.permissions.query({name:'geolocation'}).then(r=>{if(r.state==='granted')myPos().then(p=>{if(!store.get('view',null))map.setView(p,10)}).catch(()=>{})}).catch(()=>{})}
 }
 </script>
