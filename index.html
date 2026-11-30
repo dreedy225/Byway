@@ -50,11 +50,11 @@ body.driving #toMap{display:none}
 #tabbar button[aria-selected=true]{color:var(--ink);border-top-color:var(--mag)}
 body.driving #tabbar{display:none}
 body.driving #sheet{bottom:0}
-#strip{position:fixed;left:8px;right:8px;bottom:calc(var(--tabH) + 8px);z-index:999;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;box-shadow:0 6px 18px rgba(0,0,0,.22);display:none}
-body.hasroute:not(.sheetup):not(.driving) #strip{display:block}
+#strip{position:fixed;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:999;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;box-shadow:0 6px 18px rgba(0,0,0,.22);display:none}
+body:not(.sheetup):not(.driving) #strip{display:block}
+body:not(.sheetup) #tabbar{display:none}
 @media(min-width:900px){#strip{right:auto;width:410px;left:12px}}
 #strip .row button{flex:1 1 auto}
-#strip .nav{flex:0 0 46px;font-size:22px;padding:0}
 #strip .row{flex-wrap:nowrap;gap:6px}
 #strip .row button{padding:0 8px}
 @media(min-width:900px){
@@ -162,7 +162,7 @@ body.driving.sheetup #banner{display:none}
 <div id="map" aria-label="Map"></div>
 <button id="setFab" class="btn-d">Settings</button>
 <div id="strip" aria-label="Selected route"><div class="rt"><b id="sLabel"></b><span class="big" id="sTime"></span></div><div class="sub" id="sSub"></div>
-  <div class="row" style="margin-top:8px"><button class="nav" id="sPrev" aria-label="Previous route">‹</button><button class="nav" id="sNext" aria-label="Next route">›</button><button id="sDetails">Edit</button><button id="sRoads">Roads</button><button id="sStart" class="btn-p">Start</button></div></div>
+  <div class="row" style="margin-top:8px"><button id="sRevise">Revise</button><button id="sStart" class="btn-p">Start</button></div></div>
 
 <div id="banner" role="status" aria-live="polite"><div class="bd" id="bDist">—</div><div class="bt" id="bTxt">Waiting for GPS…</div></div>
 <div id="alert" role="alert"></div>
@@ -576,11 +576,11 @@ function drawShields(){layers.shields.clearLayers();const R=S.routes[S.sel];if(!
       L.marker(p,{icon:L.divIcon({className:'shw',html:`<span class="sh ${sh.c}">${esc(sh.t)}</span>`,iconSize:[0,0]}),interactive:false,keyboard:false,zIndexOffset:200}).addTo(layers.shields)}}}
 map.on('zoomend',()=>drawShields());
 function selectRoute(i){if(i===S.sel)return;S.sel=i;drawRoutes(false);renderRoutes();toast(S.routes[i].label+' — '+fmtDur(S.routes[i].time),2000)}
-function renderStrip(){const R=S.routes[S.sel];document.body.classList.toggle('hasroute',!!R);if(!R)return;const n=S.routes.length;
-  const bd=breakdown(R),tot=R.cum[R.cum.length-1]||1,pi=Math.round((bd.interstate||0)/tot*100),roads=topRefs(R).slice(0,3).map(x=>x[0]).join(', ');
+function renderStrip(){const R=S.routes[S.sel];document.body.classList.toggle('hasroute',!!R);$('#sStart').classList.toggle('hidden',!R);
+  if(!R){$('#sLabel').textContent='No route planned yet';$('#sTime').textContent='';$('#sSub').textContent='Plan a trip, then come back to the map.';$('#sRevise').textContent='Plan a route';return}
+  const n=S.routes.length,bd=breakdown(R),tot=R.cum[R.cum.length-1]||1,pi=Math.round((bd.interstate||0)/tot*100),roads=topRefs(R).slice(0,3).map(x=>x[0]).join(', ');
   $('#sLabel').textContent=R.label+(n>1?' ('+(S.sel+1)+' of '+n+')':'');$('#sTime').textContent=fmtDur(R.time);
-  $('#sSub').textContent=fmtMi(R.dist)+' · '+pi+'% interstate'+(roads?' · '+roads:'');
-  $('#sPrev').classList.toggle('hidden',n<2);$('#sNext').classList.toggle('hidden',n<2)}
+  $('#sSub').textContent=fmtMi(R.dist)+' · '+pi+'% interstate'+(roads?' · '+roads:'')+(n>1?' · tap a time on the map to switch':'');$('#sRevise').textContent='Revise'}
 function updateLinks(){const R=S.routes[S.sel];if(!R)return;const tot=R.cum[R.cum.length-1],start=D.on?D.along:0,o=D.on&&S.me?S.me:R.coords[0],d=R.coords[R.coords.length-1];
   const at=m=>R.coords[Math.max(0,R.cum.findIndex(c=>c>=m))];const wps=[];for(let k=1;k<=8;k++)wps.push(at(start+(tot-start)*k/9));
   $('#gmaps').href='https://www.google.com/maps/dir/?api=1&origin='+f5(o)+'&destination='+f5(d)+'&waypoints='+encodeURIComponent(wps.map(f5).join('|'))+'&travelmode=driving';
@@ -856,10 +856,7 @@ function backToDrive(){document.body.classList.remove('sheetup');if(D.on&&S.me&&
 $('#tabbar').addEventListener('click',e=>{const t=e.target.closest('button')?.dataset.tab;if(t)showTab(t)});
 $('#toMap').addEventListener('click',closeSheet);
 $('#setFab').addEventListener('click',()=>openSettings(false));
-$('#sPrev').addEventListener('click',()=>{const n=S.routes.length;if(n>1)selectRoute((S.sel-1+n)%n)});
-$('#sNext').addEventListener('click',()=>{const n=S.routes.length;if(n>1)selectRoute((S.sel+1)%n)});
-$('#sDetails').addEventListener('click',()=>showTab('plan'));
-$('#sRoads').addEventListener('click',()=>showTab('roads'));
+$('#sRevise').addEventListener('click',()=>showTab('plan'));
 $('#setRoads').addEventListener('click',()=>{$('#setModal').classList.remove('on');showTab('roads')});
 $('#sStart').addEventListener('click',startDrive);
 $('#backDrive').addEventListener('click',e=>{e.stopPropagation();backToDrive()});
@@ -884,7 +881,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-11-30.4';
+const APP_VERSION='2026-11-30.5';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
