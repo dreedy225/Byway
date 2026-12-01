@@ -458,10 +458,10 @@ function getAvoids(pts){const out=[];
   return out}
 
 /* ---------- routing: GraphHopper ---------- */
-function buildModel(avoids,opt){const p=S.prefs,pr=[];
-  for(const c of CLS){const m=LV[p.cls[c.k]];if(m<1)pr.push({if:'road_class == '+c.gh,multiply_by:String(m)})}
-  pr.push({if:'road_class == RESIDENTIAL || road_class == UNCLASSIFIED || road_class == LIVING_STREET || road_class == SERVICE',multiply_by:p.cls.county==='prefer'?'0.5':'0.3'});
-  pr.push({if:'road_class == TRACK',multiply_by:'0'});
+function buildModel(avoids,opt,ov={}){const p=S.prefs,pr=[],cls={...p.cls,...(ov.cls||{})};if(ov.noAreas)avoids=[];
+  for(const c of CLS){const m=LV[cls[c.k]];if(m<1)pr.push({if:'road_class == '+c.gh,multiply_by:String(m)})}
+  pr.push({if:'road_class == RESIDENTIAL || road_class == UNCLASSIFIED || road_class == LIVING_STREET || road_class == SERVICE',multiply_by:cls.county==='prefer'?'0.5':'0.3'});
+  pr.push({if:'road_class == TRACK',multiply_by:'0.05'}); /* never 0: a home on a farm lane or private drive must still be reachable */
   if(p.ferries)pr.push({if:'road_environment == FERRY',multiply_by:'0.05'});
   if(p.tolls)pr.push({if:'toll == ALL',multiply_by:'0.1'});
   if(opt&&p.gravel)pr.push({if:'surface == GRAVEL || surface == DIRT || surface == GROUND || surface == UNPAVED || surface == SAND',multiply_by:'0.1'});
@@ -510,8 +510,17 @@ async function routeGH(pts,{avoids=[],alts=false,plain=false}={}){
   if(!j&&err&&!plain&&/flexible|custom.?model|ch\.disable|not (allowed|permitted|available)|package|plan|upgrade/i.test(err.message)){
     ghWhy=err.message.slice(0,160);store.set('ghNoFlex',Date.now());return routeGHBasic(pts,url,send,alts)}
   if(!j&&body.algorithm){delete body.algorithm;delete body['alternative_route.max_paths'];try{j=await send(body);err=null}catch(e){err=e}}
-  if(!j&&!plain&&err&&/surface|urban_density|toll|compile|encoded|unknown|not (found|exist|supported)/i.test(err.message)){
-    body.custom_model=buildModel(avoids,false);j=await send(body);note('The server skipped the gravel / town-center filters.')}
+  if(!j&&!plain&&err&&!/connection|no path/i.test(err.message)&&/surface|urban_density|toll|compile|encoded|unknown|not (found|exist|supported)/i.test(err.message)){
+    body.custom_model=buildModel(avoids,false);try{j=await send(body);note('The server skipped the gravel / town-center filters.')}catch(e){err=e}}
+  /* "Connection between locations not found": a setting cut every way through (often interstates set to Never,
+     or bypass circles). Loosen one thing at a time and say which one made it work. */
+  if(!j&&!plain&&err&&/connection|not found|no path|unreachable/i.test(err.message)){
+    const never=LV[S.prefs.cls.interstate]===0,ia=never?'avoid':S.prefs.cls.interstate;
+    const steps=[...(never?[[{cls:{interstate:'avoid'}},'allowed short interstate stretches (Interstates set to Never cut off every way through)']]:[]),
+                 [{cls:{interstate:ia},noAreas:true},(never?'allowed short interstate stretches and ':'')+'turned off city bypasses for this trip (a bypass circle blocked the way)'],
+                 [{cls:{interstate:never?'avoid':ia,divided:'ok',primary:'ok',secondary:'ok',county:'ok'},noAreas:true},'relaxed all road-type settings for this trip']];
+    for(const [ov,why] of steps){const b2={...body,custom_model:buildModel(avoids,false,ov)};delete b2.snap_preventions;delete b2.algorithm;delete b2['alternative_route.max_paths'];
+      try{j=await send(b2);note('GraphHopper couldn’t connect these places with your exact settings, so Byway '+why+'.');break}catch(e){err=e}}}
   if(!j)throw new Error('GraphHopper: '+((err&&err.message)||'no route found'));
   return j.paths.map(normGH)}
 
@@ -548,10 +557,11 @@ async function autoRoute(pts,o){const hasTT=!!S.keys.tt,hasGH=!!S.keys.gh,areas=
   if(!ghRefused()){try{const r=await routeGH(pts,o);if(!/\(basic\)/.test(r[0].label)||!areas||!hasTT)return r}catch(e){if(!hasTT)throw e}}
   if(areas&&hasTT){try{return await routeTT(pts,o)}catch(e){note('TomTom could not plan this ('+e.message+'); used GraphHopper without city bypass.')}}
   return routeGH(pts,o)}
-const engineRoute=(pts,o)=>S.prefs.engine==='tt'?routeTT(pts,o):S.prefs.engine==='gh'?routeGH(pts,o):autoRoute(pts,o);
+async function ghThenTT(pts,o){try{return await routeGH(pts,o)}catch(e){if(!S.keys.tt||o.plain)throw e;note(e.message+' — showing a TomTom route instead.');return routeTT(pts,o)}}
+const engineRoute=(pts,o)=>S.prefs.engine==='tt'?routeTT(pts,o):S.prefs.engine==='gh'?ghThenTT(pts,o):autoRoute(pts,o);
 
 /* ---------- planning ---------- */
-function note(m){$('#notes').insertAdjacentHTML('beforeend','<div class="note">'+esc(m)+'</div>')}
+function note(m){$('#notes').insertAdjacentHTML('beforeend','<div class="note">'+esc(m)+'</div>');if(innerWidth<900||!document.body.classList.contains('sheetup'))toast(m,7000)}
 async function resolveStops(){const out=[];
   for(const [i,s] of S.stops.entries()){
     if(s.cur){out.push({lat:(await myPos())[0],lon:S.me[1],label:'My location'});continue}
@@ -1055,7 +1065,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-01.1';
+const APP_VERSION='2026-12-01.3';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
