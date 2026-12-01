@@ -361,6 +361,7 @@ body.driving.sheetup #banner{display:none}
     <button id="shPic" class="btn-p wide">Send picture…</button>
     <a id="shSave" download="byway-route.png">Save picture</a>
     <button id="shPrint">Print trip sheet</button>
+    <a id="shPdf" class="wide hidden" download="byway-trip-sheet.pdf">Save trip sheet (PDF)</a>
     <button id="shLink" class="wide">Send link &amp; summary…</button>
     <a id="shMail">Email</a>
     <a id="shSms">Text message</a>
@@ -764,10 +765,19 @@ function renderStrip(){const R=S.routes[S.sel];document.body.classList.toggle('h
   const n=S.routes.length,bd=breakdown(R),tot=R.cum[R.cum.length-1]||1,pi=Math.round((bd.interstate||0)/tot*100),roads=topRefs(R).slice(0,3).map(x=>x[0]).join(', ');
   $('#sLabel').textContent=R.label+(n>1?' ('+(S.sel+1)+' of '+n+')':'');$('#sTime').textContent=fmtDur(tTime(R));
   $('#sSub').textContent=(R.tt?'with traffic now · ':'')+fmtMi(R.dist)+' · '+pi+'% interstate'+(roads?' · '+roads:'')+(n>1?' · tap a time on the map to switch':'');$('#sRevise').textContent='Revise'}
-function updateLinks(){const R=S.routes[S.sel];if(!R)return;const tot=R.cum[R.cum.length-1],start=D.on?D.along:0,o=D.on&&S.me?S.me:R.coords[0],d=R.coords[R.coords.length-1];
-  const at=m=>R.coords[Math.max(0,R.cum.findIndex(c=>c>=m))];const wps=[];for(let k=1;k<=8;k++)wps.push(at(start+(tot-start)*k/9));
-  $('#gmaps').href='https://www.google.com/maps/dir/?api=1&origin='+f5(o)+'&destination='+f5(d)+'&waypoints='+encodeURIComponent(wps.map(f5).join('|'))+'&travelmode=driving';
-  const nxt=at(Math.min(tot,start+40000));$('#amaps').href='https://maps.apple.com/?daddr='+f5(nxt)+'&dirflg=d';$('#amaps').textContent=tot-start>42000?'Apple Maps (next 25 mi)':'Apple Maps'}
+/* checkpoints a little way along each road the route turns onto, so another maps app has to use the same roads */
+function checkpoints(R,from=0,max=8){const tot=R.cum[R.cum.length-1],cands=[];
+  R.instr.forEach((x,k)=>{const a=R.cum[Math.min(x.idx,R.cum.length-1)],nx=R.instr[k+1],b=nx?R.cum[Math.min(nx.idx,R.cum.length-1)]:tot;
+    if(a<from||b-a<1200)return;cands.push(Math.min(a+Math.min(2500,(b-a)/2),b-300))});
+  const out=[];for(let k=1;k<=max;k++){const t=from+(tot-from)*k/(max+1);let best=null;for(const c of cands)if(!out.includes(c)&&(best==null||Math.abs(c-t)<Math.abs(best-t)))best=c;
+    if(best!=null&&Math.abs(best-t)<(tot-from)/(max+1))out.push(best);else out.push(t)}
+  const gap=(tot-from)/(max+1)/3,ms=[...new Set(out.map(m=>Math.round(m)))].sort((a,b)=>a-b).filter(m=>m>from+500&&m<tot-500),keep=[];
+  for(const m of ms)if(!keep.length||m-keep[keep.length-1]>=gap)keep.push(m);return keep.map(m=>pointAt(R,m))}
+function gmapsLink(R,from=0,origin){const pts=[origin||pointAt(R,from),...checkpoints(R,from,8),R.coords[R.coords.length-1]];
+  return 'https://www.google.com/maps/dir/'+pts.map(f5).join('/')+'/data=!4m2!4m1!3e0'}
+function updateLinks(){const R=S.routes[S.sel];if(!R)return;const tot=R.cum[R.cum.length-1],start=D.on?D.along:0;
+  $('#gmaps').href=gmapsLink(R,start,D.on&&S.me?S.me:null);
+  const nxt=pointAt(R,Math.min(tot,start+40000));$('#amaps').href='https://maps.apple.com/?daddr='+f5(nxt)+'&dirflg=d';$('#amaps').textContent=tot-start>42000?'Apple Maps (next 25 mi)':'Apple Maps'}
 
 /* ---------- geocoding & stops UI ---------- */
 async function geocode(q){const c=S.me||[map.getCenter().lat,map.getCenter().lng];
@@ -1090,7 +1100,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-01.5';
+const APP_VERSION='2026-12-01.6';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
@@ -1161,7 +1171,7 @@ async function routePicture(){const R=S.routes[S.sel];if(!R)throw new Error('Pla
   return{cv,tiles}}
 let shareBlob=null,shareFile=null;
 async function openShare(){if(!S.routes[S.sel])return toast('Plan a route first');updateLinks();const sm=tripSummary(),link=$('#gmaps').href;
-  const text=sm.title+'\n'+sm.line+(sm.roads?'\nMain roads: '+sm.roads:'')+'\nOpen in Google Maps: '+link+'\n(Planned with Byway)';S.shareText=text;
+  const text=sm.title+'\n'+sm.line+(sm.roads?'\nMain roads: '+sm.roads:'')+'\nOpen in Google Maps: '+link+'\n(The link adds checkpoints along these roads so Google Maps follows this route — they show as stops. Planned with Byway.)';S.shareText=text;
   $('#shMail').href='mailto:?subject='+encodeURIComponent('Route: '+sm.title)+'&body='+encodeURIComponent(text);$('#shSms').href='sms:&body='+encodeURIComponent(text);
   $('#shareImg').style.display='none';$('#shareTip').style.display='none';$('#shareStatus').textContent='Making a picture of your route…';$('#shareModal').classList.add('on');
   ['#shPic','#shPrint'].forEach(k=>$(k).disabled=true);$('#shSave').classList.add('hidden');
@@ -1169,7 +1179,10 @@ async function openShare(){if(!S.routes[S.sel])return toast('Plan a route first'
     shareFile=new File([shareBlob],'byway-route.png',{type:'image/png'});const url=URL.createObjectURL(shareBlob);
     $('#shareImg').src=url;$('#shareImg').style.display='block';$('#shareTip').style.display='block';$('#shSave').href=url;$('#shSave').classList.remove('hidden');
     const can=!!(navigator.canShare&&navigator.canShare({files:[shareFile]}));$('#shPic').disabled=!can;$('#shPic').classList.toggle('hidden',!can);$('#shPrint').disabled=false;
-    $('#shareStatus').textContent=tiles?'Picture ready.':'Picture ready, but the map background could not be copied, so the route is drawn on a plain background.'}
+    $('#shareStatus').textContent=tiles?'Picture ready.':'Picture ready, but the map background could not be copied, so the route is drawn on a plain background.';
+    pdfFile=null;$('#shPdf').classList.add('hidden');if(isIOS)$('#shPrint').disabled=true;
+    makePdf(cv.toDataURL('image/png'),cv.width,cv.height).then(b=>{pdfFile=new File([b],'byway-trip-sheet.pdf',{type:'application/pdf'});$('#shPdf').href=URL.createObjectURL(b);$('#shPdf').classList.remove('hidden');$('#shPrint').disabled=false})
+      .catch(e=>{if(isIOS){$('#shPrint').disabled=false;$('#shPrint').textContent='Print (use the picture)'}})}
   catch(e){$('#shareStatus').textContent='Could not make a picture ('+e.message+'). You can still send the link and summary.'}}
 $('#shareBtn').addEventListener('click',openShare);$('#shareMap').addEventListener('click',openShare);
 $('#shareClose').addEventListener('click',()=>$('#shareModal').classList.remove('on'));
@@ -1178,7 +1191,24 @@ $('#shPic').addEventListener('click',async()=>{try{await navigator.share({files:
 $('#shLink').addEventListener('click',async()=>{if(navigator.share){try{await navigator.share({title:'Route: '+tripTitle(),text:S.shareText});return}catch(e){if(e.name==='AbortError')return}}
   try{await navigator.clipboard.writeText(S.shareText);toast('Summary and link copied — paste them into a message')}catch(e){toast('Use Email or Text message below')}});
 $('#shCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(S.shareText);toast('Copied')}catch(e){toast('Copy was blocked by the browser')}});
-$('#shPrint').addEventListener('click',()=>{const R=S.routes[S.sel],sm=tripSummary();
+const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+let pdfFile=null;
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('PDF tool did not load'));document.head.appendChild(s)})}
+const pdfSafe=t=>String(t).replace(/→/g,'to').replace(/[−–]/g,'-').replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/…/g,'...').replace(/◆/g,'').replace(/[^\x00-\xff—·]/g,'');
+async function makePdf(imgUrl,iw,ih){if(!window.jspdf)await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  const{jsPDF}=window.jspdf,doc=new jsPDF({unit:'pt',format:'letter'}),PW=612,PH=792,M=40,R=S.routes[S.sel],sm=tripSummary();let y=M;
+  doc.setFont('helvetica','bold');doc.setFontSize(18);doc.text(pdfSafe(sm.title),M,y+12);y+=32;doc.setFontSize(12);doc.text(pdfSafe(sm.line),M,y);y+=16;
+  doc.setFont('helvetica','normal');doc.setFontSize(10);if(sm.roads){doc.text(doc.splitTextToSize(pdfSafe('Main roads: '+sm.roads),PW-2*M),M,y);y+=16}
+  let w=PW-2*M,h=w*ih/iw;if(h>470){h=470;w=h*iw/ih}doc.addImage(imgUrl,'PNG',M,y,w,h);y+=h+22;
+  doc.setFont('helvetica','bold');doc.setFontSize(13);doc.text('Turn-by-turn directions',M,y);y+=16;doc.setFont('helvetica','normal');doc.setFontSize(10.5);
+  R.instr.forEach((x,k)=>{const c=Math.min(x.idx,R.cum.length-1),nx=R.instr[k+1],d=nx?R.cum[Math.min(nx.idx,R.cum.length-1)]-R.cum[c]:0;
+    const lines=doc.splitTextToSize(pdfSafe((k+1)+'. '+x.text+(d>30?' — '+fmtMi(d):'')),PW-2*M);if(y+lines.length*13>PH-M){doc.addPage();y=M}doc.text(lines,M,y);y+=lines.length*13+3});
+  if(y+20>PH-M){doc.addPage();y=M}doc.setTextColor(110);doc.text(pdfSafe('Planned with Byway · '+new Date().toLocaleString()),M,y+10);
+  return doc.output('blob')}
+$('#shPrint').addEventListener('click',async()=>{
+  if(isIOS){if(pdfFile&&navigator.canShare&&navigator.canShare({files:[pdfFile]})){try{await navigator.share({files:[pdfFile],title:'Trip sheet: '+tripTitle()})}catch(e){if(e.name!=='AbortError')toast('Use Save trip sheet (PDF), open it in Files, then Share › Print')}}
+    else toast('The trip sheet is still being made — try again in a moment');return}
+  const R=S.routes[S.sel],sm=tripSummary();
   const steps=R.instr.map((x,k)=>{const c=Math.min(x.idx,R.cum.length-1),nx=R.instr[k+1],d=nx?R.cum[Math.min(nx.idx,R.cum.length-1)]-R.cum[c]:0;return '<li>'+esc(x.text)+(d>30?' <span class="pm">— '+esc(fmtMi(d))+'</span>':'')+'</li>'}).join('');
   $('#printSheet').innerHTML='<h1>'+esc(sm.title)+'</h1><p><b>'+esc(sm.line)+'</b>'+(sm.roads?'<br>Main roads: '+esc(sm.roads):'')+'</p><img src="'+$('#shareImg').src+'" alt=""><h2 style="font-size:14pt">Turn-by-turn directions</h2><ol>'+steps+'</ol><p class="pm">Planned with Byway · '+esc(new Date().toLocaleString())+'</p>';
   setTimeout(()=>{try{window.print()}catch(e){toast('Printing isn’t available here — use Send picture, then Print from the share sheet')}},150)});
