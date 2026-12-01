@@ -68,7 +68,8 @@ body:not(.sheetup) #tabbar{display:none}
  #strip{bottom:12px}}
 #setFab{position:fixed;top:calc(10px + env(safe-area-inset-top));right:10px;z-index:998;box-shadow:0 4px 12px rgba(0,0,0,.25)}
 body.driving #setFab{display:none}
-#mapTools{position:fixed;top:calc(10px + env(safe-area-inset-top));left:10px;z-index:998;display:flex;gap:8px}
+#mapTools{position:fixed;top:calc(10px + env(safe-area-inset-top));left:10px;z-index:998;display:flex;gap:6px;flex-wrap:wrap;max-width:calc(100% - 130px)}
+#mapTools button{padding:0 12px}
 #mapTools button{box-shadow:0 4px 12px rgba(0,0,0,.25)}
 #mapTools #viaBtn.on{background:var(--mag);border-color:var(--mag);color:#fff}
 body.sheetup #mapTools,body.driving #mapTools{display:none}
@@ -167,6 +168,9 @@ body.driving.sheetup #banner{display:none}
 .pop button{display:block;width:100%;margin:4px 0;min-height:40px}
 .hidden{display:none!important}
 @media(prefers-reduced-motion:reduce){#sheet{transition:none}}
+#printSheet{display:none}
+@media print{body{overflow:visible;background:#fff;color:#000}body>*:not(#printSheet){display:none!important}#printSheet{display:block!important;font:12pt/1.4 Overpass,Arial,sans-serif;color:#000}
+ #printSheet img{width:100%;border:1px solid #999}#printSheet h1{font-size:20pt;margin:0 0 4pt}#printSheet ol{padding-left:20pt}#printSheet li{margin:2pt 0;break-inside:avoid}#printSheet .pm{color:#444}}
 #launch{position:fixed;inset:0;z-index:1500;background:var(--land);display:none;overflow-y:auto;padding:calc(20px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom))}
 #launch.on{display:block}
 #launch .wrap{max-width:520px;margin:0 auto;display:flex;flex-direction:column;min-height:100%;gap:18px}
@@ -189,7 +193,7 @@ body.driving.sheetup #banner{display:none}
 <body class="sheetup">
 <div id="map" aria-label="Map"></div>
 <button id="setFab" class="btn-d">Settings</button>
-<div id="mapTools" class="hidden"><button id="viaBtn">Add a via road</button><button id="undoBtn" class="hidden">Undo</button><button id="clearMap">Clear</button></div>
+<div id="mapTools" class="hidden"><button id="viaBtn">Via road</button><button id="undoBtn" class="hidden">Undo</button><button id="clearMap">Clear</button><button id="shareMap">Share</button></div>
 <div id="strip" aria-label="Selected route"><div class="rt"><b id="sLabel"></b><span class="big" id="sTime"></span></div><div class="sub" id="sSub"></div>
   <div class="row" style="margin-top:8px"><button id="sRevise">Revise</button><button id="sStart" class="btn-p">Start</button></div></div>
 
@@ -239,6 +243,7 @@ body.driving.sheetup #banner{display:none}
         <button id="startBtn" class="btn-p wide">Start driving</button>
         <button id="scanBtn">Check traffic</button>
         <button id="saveBtn">Save trip</button>
+        <button id="shareBtn" class="wide">Share or print this route</button>
         <button id="clearBtn" class="wide">Clear route and start over</button>
         <a id="gmaps" target="_blank" rel="noopener">Google Maps</a>
         <a id="amaps" target="_blank" rel="noopener">Apple Maps</a>
@@ -346,6 +351,24 @@ body.driving.sheetup #banner{display:none}
   <input type="file" id="bkPick" accept=".txt,.json,text/plain,application/json" class="hidden">
   <p class="muted" id="bkOut" role="status"></p>
 </div></div>
+
+<div class="modal" id="shareModal" role="dialog" aria-modal="true" aria-labelledby="shareH"><div class="box">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><h2 id="shareH" style="margin:0">Share this route</h2><button id="shareClose" class="btn-d">Close</button></div>
+  <p class="muted" id="shareStatus">Making a picture of your route…</p>
+  <img id="shareImg" alt="Map picture of the planned route" style="width:100%;border-radius:12px;border:1px solid var(--line);display:none">
+  <p class="muted" id="shareTip" style="display:none">Tip: press and hold the picture to save it to Photos or share it.</p>
+  <div class="acts">
+    <button id="shPic" class="btn-p wide">Send picture…</button>
+    <a id="shSave" download="byway-route.png">Save picture</a>
+    <button id="shPrint">Print trip sheet</button>
+    <button id="shLink" class="wide">Send link &amp; summary…</button>
+    <a id="shMail">Email</a>
+    <a id="shSms">Text message</a>
+    <button id="shCopy" class="wide">Copy summary</button>
+  </div>
+  <p class="muted" style="margin-top:10px">The link opens the same route in Google Maps on the other person's phone or computer.</p>
+</div></div>
+<section id="printSheet" aria-hidden="true"></section>
 
 <div class="modal" id="cmpModal" role="dialog" aria-modal="true" aria-labelledby="cmpH"><div class="box">
   <h2 id="cmpH">Detour found</h2>
@@ -708,7 +731,7 @@ function altMenu(i,latlng){const Q=S.routes[i],R=S.routes[S.sel],div=document.cr
     insertThru(pt,nearest(R,pt).along)})}
 /* tap mode: easier than dragging on a phone */
 function showTools(){const on=!!S.routes.length;$('#mapTools').classList.toggle('hidden',!on);$('#undoBtn').classList.toggle('hidden',!(S.undo&&S.undo.length));
-  $('#viaBtn').classList.toggle('on',!!S.pickVia);$('#viaBtn').textContent=S.pickVia?'Cancel':'Add a via road'}
+  $('#viaBtn').classList.toggle('on',!!S.pickVia);$('#viaBtn').textContent=S.pickVia?'Cancel':'Via road'}
 /* traffic-now time for any route, by asking TomTom to follow that exact path */
 async function trafficFor(list){if(!S.keys.tt)return;
   await pool(list,3,async R=>{if(R.engine==='tt'){R.tt={time:R.time,delay:R.delay||0};return}
@@ -1067,7 +1090,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-01.4';
+const APP_VERSION='2026-12-01.5';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
@@ -1096,6 +1119,69 @@ function clearRoute(){if(D.on)endDrive();S.routes=[];S.sel=0;S.ref=null;S.trip=n
 /* a Home Screen web app can't close itself on iPhone; Exit stops GPS and screen-awake and parks Byway on the welcome page */
 function exitApp(){if(D.on)endDrive();stopWatch();try{speechSynthesis.cancel()}catch(e){}$('#setModal').classList.remove('on');$('#alert').style.display='none';
   openLaunch();$('#exitMsg').innerHTML='<div class="note"><b>Byway is stopped.</b> GPS and keep-screen-on are off. To close it completely, swipe up from the bottom of the screen (or close the browser tab on a laptop).</div>'}
+/* ---------- share: picture, link, print ---------- */
+const decode=h=>h.replace(/<[^>]+>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&');
+function tripTitle(){const st=(S.trip?.stops||[]).filter(x=>!x.thru);return st.map(x=>x.cur||x.label==='My location'||x.label==='Current location'?'My location':String(x.label).split(',')[0]).join(' → ')||'Byway route'}
+function tripSummary(){const R=S.routes[S.sel],bd=breakdown(R),tot=R.cum[R.cum.length-1]||1,pi=Math.round((bd.interstate||0)/tot*100),roads=topRefs(R).map(x=>x[0]).join(', ');
+  return{title:tripTitle(),line:fmtDur(tTime(R))+(R.tt?' with traffic now':'')+' · '+fmtMi(R.dist)+' · '+pi+'% interstate',roads}}
+function loadImg(url){return new Promise((res,rej)=>{const im=new Image();im.crossOrigin='anonymous';const t=setTimeout(()=>rej(new Error('timeout')),9000);im.onload=()=>{clearTimeout(t);res(im)};im.onerror=()=>{clearTimeout(t);rej(new Error('tile'))};im.src=url})}
+async function drawTiles(g,lyr,z,org,W,H){if(!lyr||!map.hasLayer(lyr))return 0;const ts=lyr.options.tileSize||256,tz=z+(lyr.options.zoomOffset||0),n=2**tz;let ok=0;const jobs=[];
+  for(let x=Math.floor(org.x/ts);x<=Math.floor((org.x+W)/ts);x++)for(let y=Math.floor(org.y/ts);y<=Math.floor((org.y+H)/ts);y++){if(y<0||y>=n)continue;
+    const u=lyr.getTileUrl({x:((x%n)+n)%n,y,z:tz});jobs.push(loadImg(/^https?:/.test(u)?u+(u.includes('?')?'&':'?')+'byway=1':u).then(im=>{g.globalAlpha=lyr===traf?.8:1;g.drawImage(im,x*ts-org.x,y*ts-org.y,ts,ts);g.globalAlpha=1;ok++}).catch(()=>{}))}
+  await Promise.all(jobs);return ok}
+function rr(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
+function fitText(g,t,w){if(g.measureText(t).width<=w)return t;while(t.length>3&&g.measureText(t+'…').width>w)t=t.slice(0,-1);return t+'…'}
+async function routePicture(){const R=S.routes[S.sel];if(!R)throw new Error('Plan a route first');map.closePopup();
+  if(document.body.classList.contains('sheetup'))closeSheet();map.invalidateSize();map.fitBounds(L.latLngBounds(R.coords),{padding:[36,36],animate:false});
+  await new Promise(r=>setTimeout(r,500));drawShields();
+  const z=map.getZoom(),size=map.getSize(),org=map.getPixelBounds().min,W=size.x,Hm=size.y,head=118,foot=24,sc=2;
+  const cv=document.createElement('canvas');cv.width=W*sc;cv.height=(Hm+head+foot)*sc;const g=cv.getContext('2d');g.scale(sc,sc);
+  g.fillStyle='#fbfbf2';g.fillRect(0,0,W,Hm+head+foot);
+  g.save();g.translate(0,head);g.beginPath();g.rect(0,0,W,Hm);g.clip();g.fillStyle='#e9efe4';g.fillRect(0,0,W,Hm);
+  let tiles=0;for(const l of [base,traf,labels])tiles+=await drawTiles(g,l,z,org,W,Hm);
+  g.fillStyle='rgba(255,255,255,.28)';g.fillRect(0,0,W,Hm);
+  const P=ll=>{const q=map.project(L.latLng(ll[0],ll[1]),z);return[q.x-org.x,q.y-org.y]};
+  const line=(pts,c,w,d)=>{g.beginPath();pts.forEach((ll,i)=>{const [x,y]=P(ll);i?g.lineTo(x,y):g.moveTo(x,y)});g.strokeStyle=c;g.lineWidth=w;g.lineJoin='round';g.lineCap='round';g.setLineDash(d||[]);g.stroke();g.setLineDash([])};
+  S.routes.forEach((Q,i)=>{if(i!==S.sel)line(Q.coords,'rgba(86,102,110,.85)',5,[8,8])});
+  line(R.coords,'#13242e',11);for(const [a,b,k] of R.classes)line(R.coords.slice(a,b+1),colorOf(k),6);
+  g.font='800 13px Overpass, system-ui, sans-serif';g.textBaseline='middle';g.textAlign='center';
+  layers.shields.eachLayer(m=>{const h=m.options.icon.options.html,c=(h.match(/class="sh (\w)/)||[])[1]||'u',t=decode(h),[x,y]=P([m.getLatLng().lat,m.getLatLng().lng]);
+    const w=g.measureText(t).width+14,hh=22;rr(g,x-w/2,y-hh/2,w,hh,c==='u'?5:11);g.fillStyle=c==='i'?'#1d4f91':c==='n'?'#13242e':'#fff';g.fill();
+    g.lineWidth=2.5;g.strokeStyle=c==='i'||c==='n'?'#fff':c==='s'?'#2f7d4f':'#111';g.stroke();g.fillStyle=c==='i'||c==='n'?'#fff':'#111';g.fillText(t,x,y+1)});
+  (S.trip?.stops||[]).forEach((st,i,a)=>{const [x,y]=P([st.lat,st.lon]);g.lineWidth=3;g.strokeStyle='#fff';
+    if(st.thru){g.save();g.translate(x,y);g.rotate(Math.PI/4);g.fillStyle='#d6127e';g.fillRect(-7,-7,14,14);g.strokeRect(-7,-7,14,14);g.restore();return}
+    g.beginPath();g.arc(x,y,i===a.length-1?9:7,0,7);g.fillStyle=i===a.length-1?'#d6127e':'#13242e';g.fill();g.stroke()});
+  g.restore();
+  const sm=tripSummary();g.textAlign='left';g.textBaseline='alphabetic';g.fillStyle='#d6127e';g.fillRect(0,0,6,head);
+  g.fillStyle='#13242e';g.font='800 22px Overpass, system-ui, sans-serif';g.fillText(fitText(g,sm.title,W-36),18,34);
+  g.font='700 17px Overpass, system-ui, sans-serif';g.fillText(fitText(g,sm.line,W-36),18,62);
+  g.fillStyle='#56666e';g.font='400 14px Overpass, system-ui, sans-serif';g.fillText(fitText(g,sm.roads?'Main roads: '+sm.roads:R.label,W-36),18,86);
+  g.fillText(fitText(g,'Planned with Byway · '+new Date().toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),W-36),18,106);
+  g.font='400 11px Overpass, system-ui, sans-serif';g.fillText(tiles?(S.keys.tt&&S.prefs.base!=='osm'?'Map © TomTom, © OpenStreetMap contributors':'Map © OpenStreetMap contributors'):'Map background unavailable for pictures — route shown on plain background',10,head+Hm+16);
+  return{cv,tiles}}
+let shareBlob=null,shareFile=null;
+async function openShare(){if(!S.routes[S.sel])return toast('Plan a route first');updateLinks();const sm=tripSummary(),link=$('#gmaps').href;
+  const text=sm.title+'\n'+sm.line+(sm.roads?'\nMain roads: '+sm.roads:'')+'\nOpen in Google Maps: '+link+'\n(Planned with Byway)';S.shareText=text;
+  $('#shMail').href='mailto:?subject='+encodeURIComponent('Route: '+sm.title)+'&body='+encodeURIComponent(text);$('#shSms').href='sms:&body='+encodeURIComponent(text);
+  $('#shareImg').style.display='none';$('#shareTip').style.display='none';$('#shareStatus').textContent='Making a picture of your route…';$('#shareModal').classList.add('on');
+  ['#shPic','#shPrint'].forEach(k=>$(k).disabled=true);$('#shSave').classList.add('hidden');
+  try{const{cv,tiles}=await routePicture();shareBlob=await new Promise(r=>cv.toBlob(r,'image/png'));
+    shareFile=new File([shareBlob],'byway-route.png',{type:'image/png'});const url=URL.createObjectURL(shareBlob);
+    $('#shareImg').src=url;$('#shareImg').style.display='block';$('#shareTip').style.display='block';$('#shSave').href=url;$('#shSave').classList.remove('hidden');
+    const can=!!(navigator.canShare&&navigator.canShare({files:[shareFile]}));$('#shPic').disabled=!can;$('#shPic').classList.toggle('hidden',!can);$('#shPrint').disabled=false;
+    $('#shareStatus').textContent=tiles?'Picture ready.':'Picture ready, but the map background could not be copied, so the route is drawn on a plain background.'}
+  catch(e){$('#shareStatus').textContent='Could not make a picture ('+e.message+'). You can still send the link and summary.'}}
+$('#shareBtn').addEventListener('click',openShare);$('#shareMap').addEventListener('click',openShare);
+$('#shareClose').addEventListener('click',()=>$('#shareModal').classList.remove('on'));
+$('#shareModal').addEventListener('click',e=>{if(e.target.id==='shareModal')$('#shareModal').classList.remove('on')});
+$('#shPic').addEventListener('click',async()=>{try{await navigator.share({files:[shareFile],title:'Route: '+tripTitle(),text:S.shareText})}catch(e){if(e.name!=='AbortError')toast('Sharing was blocked — press and hold the picture instead')}});
+$('#shLink').addEventListener('click',async()=>{if(navigator.share){try{await navigator.share({title:'Route: '+tripTitle(),text:S.shareText});return}catch(e){if(e.name==='AbortError')return}}
+  try{await navigator.clipboard.writeText(S.shareText);toast('Summary and link copied — paste them into a message')}catch(e){toast('Use Email or Text message below')}});
+$('#shCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(S.shareText);toast('Copied')}catch(e){toast('Copy was blocked by the browser')}});
+$('#shPrint').addEventListener('click',()=>{const R=S.routes[S.sel],sm=tripSummary();
+  const steps=R.instr.map((x,k)=>{const c=Math.min(x.idx,R.cum.length-1),nx=R.instr[k+1],d=nx?R.cum[Math.min(nx.idx,R.cum.length-1)]-R.cum[c]:0;return '<li>'+esc(x.text)+(d>30?' <span class="pm">— '+esc(fmtMi(d))+'</span>':'')+'</li>'}).join('');
+  $('#printSheet').innerHTML='<h1>'+esc(sm.title)+'</h1><p><b>'+esc(sm.line)+'</b>'+(sm.roads?'<br>Main roads: '+esc(sm.roads):'')+'</p><img src="'+$('#shareImg').src+'" alt=""><h2 style="font-size:14pt">Turn-by-turn directions</h2><ol>'+steps+'</ol><p class="pm">Planned with Byway · '+esc(new Date().toLocaleString())+'</p>';
+  setTimeout(()=>{try{window.print()}catch(e){toast('Printing isn’t available here — use Send picture, then Print from the share sheet')}},150)});
 $('#clearBtn').addEventListener('click',clearRoute);$('#clearMap').addEventListener('click',clearRoute);$('#exitBtn').addEventListener('click',exitApp);
 $('#lHide').addEventListener('change',e=>{S.prefs.showLaunch=!e.target.checked;saveP();if(e.target.checked)toast('Turn it back on in Settings')});
 $('#lPlan').addEventListener('click',()=>{closeLaunch();showTab('plan')});
