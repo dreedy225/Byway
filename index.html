@@ -87,6 +87,7 @@ h3:first-child{margin-top:4px}
 .dot.t{width:11px;height:11px;border:0;border-radius:2px;background:var(--mag);transform:rotate(45deg);margin:0 2px}
 .vd{position:absolute;left:0;top:0;width:16px;height:16px;transform:translate(-50%,-50%) rotate(45deg);background:#d6127e;border:3px solid #fff;border-radius:3px;box-shadow:0 2px 6px rgba(0,0,0,.45);cursor:move}
 .vd.big{width:22px;height:22px}
+.vd.snap{background:#2f7d4f;box-shadow:0 0 0 7px rgba(47,125,79,.35),0 2px 6px rgba(0,0,0,.45)}
 path.grab{cursor:grab;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .stop input{flex:1}
 .stop .x{flex:none;width:44px;padding:0;font-size:20px}
@@ -558,13 +559,14 @@ async function computeRoutes(stops,{alts=S.prefs.alts,ref=true}={}){
   const main=await engineRoute(pts,{avoids,alts,thru});
   if(ref){try{S.ref=(main[0].engine==='tt'?await routeTT(pts,{plain:true}):await routeGH(pts,{plain:true}))[0]}catch(e){S.ref=null}}
   return main}
-async function plan(){const b=$('#planBtn');b.disabled=true;b.textContent='Planning…';$('#notes').innerHTML='';
+async function plan(retry){const b=$('#planBtn');b.disabled=true;b.textContent='Planning…';$('#notes').innerHTML='';
   try{const stops=await resolveStops();S.tempAvoids=[];S.incs=[];renderIncs();
     S.routes=await computeRoutes(stops);S.sel=0;S.trip={stops,next:1};{const r0=S.routes[0],rf=S.ref;if(rf&&(Math.abs(rf.time-r0.time)>60||Math.abs(rf.dist-r0.dist)>1000)){rf.isRef=true;S.routes.push(rf)}
       /* list fastest first; keep the route that follows your road settings selected */
       S.routes.sort((x,y)=>x.time-y.time);let alt=0;
       S.routes.forEach((R,k)=>{const what=R.isRef?'any roads':R===r0?'your road settings':'your road settings, option '+(++alt+1);R.label=(k===0?'Fastest':'#'+(k+1))+' · '+what});
       S.sel=Math.max(0,S.routes.indexOf(r0))}
+    if(!retry&&S.stops.some(x=>x.thru)&&tidyThru(S.routes[S.sel])){toast('Moved your pass-through point onto the road to avoid an out-and-back detour',3500);await plan(true);return}
     if(S.stops.some(x=>x.thru))labelThru(S.routes[S.sel]);drawRoutes(true);renderRoutes();recordRecent();if(innerWidth<900)closeSheet()}
   catch(e){note(e.message);S.routes.length||renderRoutes()}
   finally{b.disabled=false;b.textContent='Plan route'}}
@@ -632,6 +634,19 @@ function insertThru(ll,anchor){if(D.on)return toast('Reshape the route before yo
   if(S.prefs.engine!=='tt'&&S.stops.length>=5)return toast('This engine allows 3 stops or pass-through points. Remove one first, or use Live traffic.');
   let idx=S.stops.length-1;for(let k=1;k<S.stops.length-1;k++){const st=S.stops[k];if(st.lat==null)continue;if(nearest(R,[st.lat,st.lon]).along>anchor){idx=k;break}}
   S.stops.splice(idx,0,{label:'Pass-through point',lat:+ll[0].toFixed(6),lon:+ll[1].toFixed(6),thru:true});renderStops();toast('Reshaping your route…',1500);plan()}
+function pointAt(R,m){const end=R.cum[R.cum.length-1];m=Math.max(0,Math.min(end,m));let i=R.cum.findIndex(c=>c>=m);if(i<=0)return R.coords[0];
+  const a=R.cum[i-1],t=(m-a)/((R.cum[i]-a)||1);return[R.coords[i-1][0]+(R.coords[i][0]-R.coords[i-1][0])*t,R.coords[i-1][1]+(R.coords[i][1]-R.coords[i-1][1])*t]}
+/* a point dropped beside the road makes the route drive out to it and back; find where that spur leaves the route and move the point there */
+function tidyThru(R){let moved=false;
+  for(const st of S.stops){if(!st.thru)continue;const a=nearest(R,[st.lat,st.lon]).along;let d=10;
+    while(d<5000&&hav(pointAt(R,a-d),pointAt(R,a+d))<25)d+=10;
+    if(d>=40){const b=pointAt(R,a-d+10);st.lat=+b[0].toFixed(6);st.lon=+b[1].toFixed(6);moved=true}}
+  return moved}
+/* while dragging, pull the point onto a nearby route option so it lands exactly on that road */
+function snapDrag(ll){const mpp=156543.03*Math.cos(ll.lat*Math.PI/180)/2**map.getZoom();let best=null;
+  S.routes.forEach((Q,j)=>{if(j===S.sel)return;const n=nearest(Q,[ll.lat,ll.lng]);if(n.d<30*mpp&&(!best||n.d<best.d)){const c=Q.coords,k=Math.min(n.i+1,c.length-1);
+    best={d:n.d,ll:L.latLng(c[n.i][0]+(c[k][0]-c[n.i][0])*n.t,c[n.i][1]+(c[k][1]-c[n.i][1])*n.t)}}});
+  return best?{ll:best.ll,snapped:true}:{ll,snapped:false}}
 function labelThru(R){const labs=routeLabels(R);
   S.stops.forEach(st=>{if(!st.thru)return;const n=nearest(R,[st.lat,st.lon]);const seg=labs.find(l=>l[0]<=n.i&&l[1]>=n.i);const sh=seg&&shieldOf(seg[2]);st.label='Via '+(sh?sh.t:'pass-through point')});
   (S.trip?.stops||[]).forEach(t=>{if(!t.thru)return;const m=S.stops.find(x=>x.thru&&x.lat===t.lat&&x.lon===t.lon);if(m)t.label=m.label});renderStops()}
@@ -661,9 +676,9 @@ function startReshape(ev,el,R){if(D.on||S.pickZone||(ev.pointerType==='mouse'&&e
     band=L.polyline([anchor,ll],{color:'#d6127e',weight:4,dashArray:'6 6',interactive:false}).addTo(layers.preview);
     try{navigator.vibrate&&navigator.vibrate(15)}catch(e){}if(ev.pointerType!=='mouse')toast('Now drag onto the road you want',1800)};
   const move=e=>{if(!active){if(Math.hypot(e.clientX-st.x,e.clientY-st.y)>8)done();return}
-    e.preventDefault();const ll=toLL(e);ghost.setLatLng(ll);band.setLatLngs([anchor,ll])};
+    e.preventDefault();const r=snapDrag(toLL(e));ghost.setLatLng(r.ll);band.setLatLngs([anchor,r.ll]);const v=ghost.getElement&&ghost.getElement();const d=v&&v.querySelector('.vd');if(d)d.classList.toggle('snap',r.snapped)};
   const up=e=>{clearTimeout(timer);if(active){layers.preview.clearLayers();const moved=Math.hypot(e.clientX-st.x,e.clientY-st.y),ll=toLL(e);done();
-      if(moved>14)insertThru([ll.lat,ll.lng],st.along);else toast('Press on your route, then drag it onto another road',2500)}else done()};
+      if(moved>14){const r=snapDrag(ll);insertThru([r.ll.lat,r.ll.lng],st.along)}else toast('Press on your route, then drag it onto another road',2500)}else done()};
   function done(){clearTimeout(timer);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);if(!map.dragging.enabled())map.dragging.enable();S.reshaping=Date.now()}
   document.addEventListener('pointermove',move,{passive:false});document.addEventListener('pointerup',up);document.addEventListener('pointercancel',up);
   if(ev.pointerType==='mouse'){ev.preventDefault();ev.stopPropagation();begin()}else timer=setTimeout(begin,350)}
@@ -996,7 +1011,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-11-30.10';
+const APP_VERSION='2026-11-30.11';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
