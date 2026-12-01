@@ -189,7 +189,7 @@ body.driving.sheetup #banner{display:none}
 <body class="sheetup">
 <div id="map" aria-label="Map"></div>
 <button id="setFab" class="btn-d">Settings</button>
-<div id="mapTools" class="hidden"><button id="viaBtn">Add a via road</button><button id="undoBtn" class="hidden">Undo</button></div>
+<div id="mapTools" class="hidden"><button id="viaBtn">Add a via road</button><button id="undoBtn" class="hidden">Undo</button><button id="clearMap">Clear</button></div>
 <div id="strip" aria-label="Selected route"><div class="rt"><b id="sLabel"></b><span class="big" id="sTime"></span></div><div class="sub" id="sSub"></div>
   <div class="row" style="margin-top:8px"><button id="sRevise">Revise</button><button id="sStart" class="btn-p">Start</button></div></div>
 
@@ -215,6 +215,7 @@ body.driving.sheetup #banner{display:none}
   </svg></div>
   <div><p class="kick">Welcome to</p><h1 id="launchH">By<span>way</span></h1></div>
   <p class="tag">Scenic route planning on divided highways and modern two-lane roads, without the interstate tie-ups.</p>
+  <div id="exitMsg"></div>
   <div id="launchResume"></div>
   <div class="go"><button id="lPlan" class="btn-p">Plan a route</button><button id="lRecent">Recent trips</button></div>
   <div class="foot"><label class="chk"><input type="checkbox" id="lHide"> Don't show at start</label><span class="muted" id="lVer"></span></div>
@@ -238,6 +239,7 @@ body.driving.sheetup #banner{display:none}
         <button id="startBtn" class="btn-p wide">Start driving</button>
         <button id="scanBtn">Check traffic</button>
         <button id="saveBtn">Save trip</button>
+        <button id="clearBtn" class="wide">Clear route and start over</button>
         <a id="gmaps" target="_blank" rel="noopener">Google Maps</a>
         <a id="amaps" target="_blank" rel="noopener">Apple Maps</a>
       </div>
@@ -316,7 +318,7 @@ body.driving.sheetup #banner{display:none}
 </div>
 
 <div class="modal" id="setModal" role="dialog" aria-modal="true" aria-labelledby="setH"><div class="box">
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:-18px;background:var(--panel);padding:6px 0;z-index:2"><h2 id="setH" style="margin:0">Settings</h2><button id="setClose" class="btn-d" aria-label="Close settings">Close</button></div>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:-18px;background:var(--panel);padding:6px 0;z-index:2"><h2 id="setH" style="margin:0">Settings</h2><span style="display:flex;gap:8px"><button id="exitBtn">Exit Byway</button><button id="setClose" class="btn-d" aria-label="Close settings">Close</button></span></div>
   <p class="muted" id="setIntro">Byway uses two free services. Keys are stored only in this browser on this phone.</p>
   <label for="kGh">GraphHopper key (road-style routing)</label>
   <input type="password" id="kGh" autocomplete="off" spellcheck="false">
@@ -1065,7 +1067,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-01.3';
+const APP_VERSION='2026-12-01.4';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
@@ -1085,7 +1087,16 @@ function openLaunch(){const p=S.paused,dest=p&&p.stops[p.stops.length-1];
   $('#lRecent').classList.toggle('hidden',!S.recent.length);$('#lPlan').classList.toggle('solo',!S.recent.length);
   $('#lHide').checked=S.prefs.showLaunch===false;$('#lVer').textContent='Version '+APP_VERSION;
   $('#launch').classList.add('on')}
-function closeLaunch(){$('#launch').classList.remove('on')}
+function closeLaunch(){$('#launch').classList.remove('on');$('#exitMsg').innerHTML=''}
+/* ---------- clear and exit ---------- */
+function clearRoute(){if(D.on)endDrive();S.routes=[];S.sel=0;S.ref=null;S.trip=null;S.undo=[];S.tempAvoids=[];S.incs=[];S.places=[];S.pickVia=false;S.lastAvoids=[];
+  for(const k of ['route','shields','bubbles','marks','zones','pois','incs','preview'])layers[k].clearLayers();map.closePopup();
+  document.getElementById('map').classList.remove('muted');S.stops=[{label:'My location',cur:true},{label:''}];
+  $('#notes').innerHTML='';$('#exList').innerHTML='';renderIncs();renderStops();renderRoutes();renderStrip();showTools();showTab('plan');setTimeout(()=>$('#st1')?.focus(),60);toast('Cleared — enter a new destination',2500)}
+/* a Home Screen web app can't close itself on iPhone; Exit stops GPS and screen-awake and parks Byway on the welcome page */
+function exitApp(){if(D.on)endDrive();stopWatch();try{speechSynthesis.cancel()}catch(e){}$('#setModal').classList.remove('on');$('#alert').style.display='none';
+  openLaunch();$('#exitMsg').innerHTML='<div class="note"><b>Byway is stopped.</b> GPS and keep-screen-on are off. To close it completely, swipe up from the bottom of the screen (or close the browser tab on a laptop).</div>'}
+$('#clearBtn').addEventListener('click',clearRoute);$('#clearMap').addEventListener('click',clearRoute);$('#exitBtn').addEventListener('click',exitApp);
 $('#lHide').addEventListener('change',e=>{S.prefs.showLaunch=!e.target.checked;saveP();if(e.target.checked)toast('Turn it back on in Settings')});
 $('#lPlan').addEventListener('click',()=>{closeLaunch();showTab('plan')});
 $('#lRecent').addEventListener('click',()=>{closeLaunch();showTab('plan');setTimeout(()=>$('#recent').scrollIntoView({block:'start'}),40)});
