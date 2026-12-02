@@ -9,6 +9,15 @@
 <meta name="apple-mobile-web-app-title" content="Byway">
 <meta name="theme-color" content="#13242e">
 <title>Byway route planner</title>
+<meta name="description" content="Tap to open the exact route in Byway.">
+<meta property="og:title" content="Byway — a route has been shared with you">
+<meta property="og:description" content="Tap to open the exact route in Byway: the roads, times and turn-by-turn directions.">
+<meta property="og:image" content="preview.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -359,6 +368,7 @@ body.driving.sheetup #banner{display:none}
   <p class="muted" id="shareTip" style="display:none">Tip: press and hold the picture to save it to Photos or share it.</p>
   <div class="acts">
     <button id="shByway" class="btn-p wide">Send Byway link (exact route)…</button>
+    <p class="muted wide" style="margin:0">In Messages, the link arrives as a picture card — tapping it opens the route.</p>
     <button id="shPic" class="wide">Send picture…</button>
     <a id="shSave" download="byway-route.png">Save picture</a>
     <button id="shPrint">Print trip sheet</button>
@@ -1102,7 +1112,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-01.8';
+const APP_VERSION='2026-12-01.9';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
@@ -1189,7 +1199,7 @@ async function unpack(t){const k=t.slice(0,2),u=unb64u(t.slice(2));
   return JSON.parse(new TextDecoder().decode(u))}
 async function bywayLink(){const R=S.routes[S.sel];if(!R)throw new Error('no route');const cl=Math.min,last=R.coords.length-1,ix=i=>cl(Math.max(0,i|0),last);
   const forced=[...R.instr.map(x=>ix(x.idx)),...R.classes.flatMap(([a,b])=>[ix(a),ix(b)]),...(R.refs||[]).filter(r=>r[2]).flatMap(([a,b])=>[ix(a),ix(b)])];
-  let url='';for(const tol of [12,30,70]){const{out,map}=thin(R.coords,tol,forced),m=i=>map[ix(i)];
+  let url='';for(const tol of [25,50,90]){const{out,map}=thin(R.coords,tol,forced),m=i=>map[ix(i)];
     const o={v:1,t:tripTitle(),at:Date.now(),e:R.engine,d:Math.round(R.dist),tm:Math.round(R.time),tt:R.tt?Math.round(R.tt.time):0,
       st:(S.trip?.stops||[]).map(x=>[+(+x.lat).toFixed(5),+(+x.lon).toFixed(5),String(x.label||'').slice(0,60),x.thru?1:0]),
       c:polyEnc(out),i:R.instr.map(x=>[m(x.idx),x.text]),cl:R.classes.map(([a,b,k])=>[m(a),m(b),k]),rf:(R.refs||[]).filter(r=>r[2]).map(([a,b,r])=>[m(a),m(b),String(r)])};
@@ -1222,8 +1232,10 @@ async function openShare(){if(!S.routes[S.sel])return toast('Plan a route first'
       .catch(e=>{if(isIOS){$('#shPrint').disabled=false;$('#shPrint').textContent='Print (use the picture)'}})}
   catch(e){$('#shareStatus').textContent='Could not make a picture ('+e.message+'). You can still send the link and summary.'}}
 $('#shByway').addEventListener('click',async()=>{const u=S.bywayLink;if(!u)return;
-  if(navigator.share){try{await navigator.share({title:'Route: '+tripTitle(),text:tripTitle()+' — open the exact route in Byway:',url:u});return}catch(e){if(e.name==='AbortError')return}}
+  if(navigator.share){try{await navigator.share({title:'Route: '+tripTitle(),text:'Route: '+tripTitle(),url:u});return}catch(e){if(e.name==='AbortError')return}}
   try{await navigator.clipboard.writeText(u);toast('Byway link copied — paste it into a text or email')}catch(e){toast('Use Email or Text message below')}});
+$('#shSms').addEventListener('click',async e=>{if(!(isIOS&&navigator.share&&S.bywayLink))return;e.preventDefault();
+  try{await navigator.share({url:S.bywayLink})}catch(err){if(err.name!=='AbortError')location.href=$('#shSms').href}});
 $('#shareBtn').addEventListener('click',openShare);$('#shareMap').addEventListener('click',openShare);
 $('#shareClose').addEventListener('click',()=>$('#shareModal').classList.remove('on'));
 $('#shareModal').addEventListener('click',e=>{if(e.target.id==='shareModal')$('#shareModal').classList.remove('on')});
