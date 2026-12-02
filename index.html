@@ -12,7 +12,8 @@
 <meta name="description" content="Tap to open the exact route in Byway.">
 <meta property="og:title" content="Byway — a route has been shared with you">
 <meta property="og:description" content="Tap to open the exact route in Byway: the roads, times and turn-by-turn directions.">
-<meta property="og:image" content="preview.png">
+<meta property="og:image" content="https://dreedy225.github.io/Byway/preview.png">
+<meta property="og:url" content="https://dreedy225.github.io/Byway/">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
@@ -340,6 +341,9 @@ body.driving.sheetup #banner{display:none}
   <label for="kTt">TomTom key (traffic, live-traffic routing, maps, search)</label>
   <input type="password" id="kTt" autocomplete="off" spellcheck="false">
   <p class="muted">Free sign-up at <a href="https://developer.tomtom.com/user/register" target="_blank" rel="noopener">developer.tomtom.com</a> → Keys.</p>
+  <label for="kShort">Short-link service address (optional)</label>
+  <input type="text" id="kShort" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://byway.yourname.workers.dev">
+  <p class="muted">Your Cloudflare Worker. When set, shared Byway links are short. Leave empty to send full-length links.</p>
   <div class="note" style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span>Road types, city bypasses and the routing engine are on the Roads screen.</span><button id="setRoads" style="flex:none">Open Roads</button></div>
   <label class="chk"><input type="checkbox" id="voice"> Spoken directions</label>
   <label class="chk"><input type="checkbox" id="alts"> Show alternative routes</label>
@@ -1024,10 +1028,10 @@ $('#saveBtn').addEventListener('click',()=>{if(!S.trip)return;const st=S.trip.st
   S.saved=S.saved.slice(0,25);store.set('saved',S.saved);renderSaved();toast('Saved “'+name+'”')});
 
 /* ---------- settings ---------- */
-function openSettings(first){$('#launchSet').checked=S.prefs.showLaunch!==false;$('#kGh').value=S.keys.gh;$('#kTt').value=S.keys.tt;$('#voice').checked=S.prefs.voice;$('#alts').checked=S.prefs.alts;$('#baseSel').value=S.prefs.base;$('#testOut').textContent='';
+function openSettings(first){$('#launchSet').checked=S.prefs.showLaunch!==false;$('#kGh').value=S.keys.gh;$('#kTt').value=S.keys.tt;$('#kShort').value=S.keys.short||'';$('#voice').checked=S.prefs.voice;$('#alts').checked=S.prefs.alts;$('#baseSel').value=S.prefs.base;$('#testOut').textContent='';
   $('#setIntro').textContent=first?'Welcome. Byway needs two free keys: GraphHopper plans routes by road type, and TomTom adds live traffic, search and maps. They are stored only in this browser on this phone.':'Keys are stored only in this browser on this phone.';$('#setModal').classList.add('on')}
 $('#openSet').addEventListener('click',e=>{e.stopPropagation();openSettings(false)});
-$('#setSave').addEventListener('click',()=>{if($('#kGh').value.trim()!==S.keys.gh)store.set('ghNoFlex',0);S.keys={gh:$('#kGh').value.trim(),tt:$('#kTt').value.trim()};store.set('keys',S.keys);S.prefs.voice=$('#voice').checked;S.prefs.alts=$('#alts').checked;S.prefs.showLaunch=$('#launchSet').checked;S.prefs.base=$('#baseSel').value;saveP();setBase();$('#setModal').classList.remove('on')});
+$('#setSave').addEventListener('click',()=>{if($('#kGh').value.trim()!==S.keys.gh)store.set('ghNoFlex',0);S.keys={gh:$('#kGh').value.trim(),tt:$('#kTt').value.trim(),short:$('#kShort').value.trim().replace(/\/+$/,'')};store.set('keys',S.keys);S.prefs.voice=$('#voice').checked;S.prefs.alts=$('#alts').checked;S.prefs.showLaunch=$('#launchSet').checked;S.prefs.base=$('#baseSel').value;saveP();setBase();$('#setModal').classList.remove('on')});
 $('#testKeys').addEventListener('click',async()=>{const out=$('#testOut'),gh=$('#kGh').value.trim(),tt=$('#kTt').value.trim();out.textContent='Testing…';const r=[];
   if(gh){try{await getJSON('https://graphhopper.com/api/1/route?'+new URLSearchParams({key:gh,point:'38.0,-84.5',profile:'car',calc_points:'false'})+'&point=38.1,-84.6');
       let flex='road preferences allowed';
@@ -1035,6 +1039,8 @@ $('#testKeys').addEventListener('click',async()=>{const out=$('#testOut'),gh=$('
       catch(e){flex='basic routing only — your plan said “'+e.message.slice(0,120)+'”'}
       r.push('GraphHopper: working, '+flex)}catch(e){r.push('GraphHopper: '+e.message)}}
   if(tt){try{await getJSON('https://api.tomtom.com/search/2/search/Kentucky.json?'+new URLSearchParams({key:tt,limit:'1'}));r.push('TomTom: working')}catch(e){r.push('TomTom: '+e.message)}}
+  const sh=$('#kShort').value.trim().replace(/\/+$/,'');
+  if(sh){try{const j=await getJSON(sh+'/test',{},10000);r.push(j&&j.ok&&j.storage?'Short links: working':j&&j.ok?'Short links: the Worker answers, but storage (ROUTES) is not connected':'Short links: unexpected answer')}catch(e){r.push('Short links: '+e.message)}}
   out.textContent=r.join(' · ')||'Enter a key first'});
 $('#setModal').addEventListener('click',e=>{if(e.target.id==='setModal')$('#setModal').classList.remove('on')});
 $('#setClose').addEventListener('click',()=>$('#setSave').click());
@@ -1049,7 +1055,7 @@ function readBackup(txt){txt=String(txt||'').trim();if(!txt)throw new Error('Pas
   let d;try{d=JSON.parse(json)}catch(e){throw new Error('That is not a Byway backup')}
   if(!d||d.app!=='byway'||typeof d!=='object')throw new Error('That is not a Byway backup');return d}
 function applyBackup(d){const out=[];
-  if(d.keys&&typeof d.keys==='object'){S.keys={gh:String(d.keys.gh||S.keys.gh||'').trim(),tt:String(d.keys.tt||S.keys.tt||'').trim()};store.set('keys',S.keys);$('#kGh').value=S.keys.gh;$('#kTt').value=S.keys.tt;out.push('keys')}
+  if(d.keys&&typeof d.keys==='object'){S.keys={gh:String(d.keys.gh||S.keys.gh||'').trim(),tt:String(d.keys.tt||S.keys.tt||'').trim(),short:String(d.keys.short||S.keys.short||'').trim()};store.set('keys',S.keys);$('#kGh').value=S.keys.gh;$('#kTt').value=S.keys.tt;$('#kShort').value=S.keys.short;out.push('keys')}
   if(d.prefs&&typeof d.prefs==='object'){const p=Object.assign({},DEF,d.prefs);p.cls=Object.assign({},DEF.cls,d.prefs.cls||{});
     p.zones=(Array.isArray(d.prefs.zones)?d.prefs.zones:[]).filter(z=>z&&isFinite(z.lat)&&isFinite(z.lon)&&isFinite(z.r)).map(z=>({lat:+z.lat,lon:+z.lon,r:+z.r,name:String(z.name||'Avoid zone')}));
     p.exCats=Array.isArray(d.prefs.exCats)?d.prefs.exCats.filter(k=>EX.some(c=>c.k===k)):DEF.exCats;
@@ -1112,7 +1118,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-01.9';
+const APP_VERSION='2026-12-01.10';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
@@ -1199,11 +1205,14 @@ async function unpack(t){const k=t.slice(0,2),u=unb64u(t.slice(2));
   return JSON.parse(new TextDecoder().decode(u))}
 async function bywayLink(){const R=S.routes[S.sel];if(!R)throw new Error('no route');const cl=Math.min,last=R.coords.length-1,ix=i=>cl(Math.max(0,i|0),last);
   const forced=[...R.instr.map(x=>ix(x.idx)),...R.classes.flatMap(([a,b])=>[ix(a),ix(b)]),...(R.refs||[]).filter(r=>r[2]).flatMap(([a,b])=>[ix(a),ix(b)])];
-  let url='';for(const tol of [25,50,90]){const{out,map}=thin(R.coords,tol,forced),m=i=>map[ix(i)];
+  let url='',packed='';for(const tol of [25,50,90]){const{out,map}=thin(R.coords,tol,forced),m=i=>map[ix(i)];
     const o={v:1,t:tripTitle(),at:Date.now(),e:R.engine,d:Math.round(R.dist),tm:Math.round(R.time),tt:R.tt?Math.round(R.tt.time):0,
       st:(S.trip?.stops||[]).map(x=>[+(+x.lat).toFixed(5),+(+x.lon).toFixed(5),String(x.label||'').slice(0,60),x.thru?1:0]),
       c:polyEnc(out),i:R.instr.map(x=>[m(x.idx),x.text]),cl:R.classes.map(([a,b,k])=>[m(a),m(b),k]),rf:(R.refs||[]).filter(r=>r[2]).map(([a,b,r])=>[m(a),m(b),String(r)])};
-    url=location.origin+location.pathname+'#r='+await pack(o);if(url.length<12000)break}
+    packed=await pack(o);url=location.origin+location.pathname+'#r='+packed;if(url.length<12000)break}
+  S.linkShort=false;S.linkError='';
+  if(S.keys.short){try{const j=await getJSON(S.keys.short+'/new',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({d:packed,t:tripTitle()})},10000);
+      if(j&&/^https:\/\//.test(j.url)){S.linkShort=true;return j.url}}catch(e){S.linkError=e.message}}
   return url}
 function forgetShared(){if(location.hash.startsWith('#r=')){try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}S.shared=false;document.body.classList.remove('shared')}
 async function loadShared(h){try{const d=await unpack(h.slice(3));if(!d||d.v!==1||!d.c)throw new Error('bad');
@@ -1218,6 +1227,8 @@ async function loadShared(h){try{const d=await unpack(h.slice(3));if(!d||d.v!==1
 let shareBlob=null,shareFile=null;
 async function openShare(){if(!S.routes[S.sel])return toast('Plan a route first');updateLinks();const sm=tripSummary(),link=gmapsLink(S.routes[S.sel],0,null,3);
   let blink='';try{blink=await bywayLink()}catch(e){}S.bywayLink=blink;$('#shByway').disabled=!blink;
+  $('#shByway').textContent=S.linkShort?'Send Byway link (short, exact route)…':'Send Byway link (exact route)…';
+  if(S.keys.short&&!S.linkShort)toast('Short-link service didn’t answer'+(S.linkError?' ('+S.linkError+')':'')+' — using the full-length link',6000);
   const text=sm.title+'\n'+sm.line+(sm.roads?'\nMain roads: '+sm.roads:'')+(blink?'\n\nOpen the exact route in Byway (no sign-up needed):\n'+blink:'')+'\n\nOr open in Google Maps (it may pick some different roads):\n'+link;S.shareText=text;
   $('#shMail').href='mailto:?subject='+encodeURIComponent('Route: '+sm.title)+'&body='+encodeURIComponent(text);$('#shSms').href='sms:&body='+encodeURIComponent(text);
   $('#shareImg').style.display='none';$('#shareTip').style.display='none';$('#shareStatus').textContent='Making a picture of your route…';$('#shareModal').classList.add('on');
