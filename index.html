@@ -482,7 +482,7 @@ map.on('moveend',()=>{const c=map.getCenter();store.set('view',[c.lat,c.lng,map.
 map.on('dragstart',()=>{if(D.on){D.follow=false;$('#recenter').style.display='block'}});
 function meMarker(p,acc){if(!meMk){meMk=L.circleMarker(p,{radius:9,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}else meMk.setLatLng(p)}
 function myPos(){return new Promise((res,rej)=>{if(!navigator.geolocation)return rej(new Error('Location is not available in this browser'));
-  navigator.geolocation.getCurrentPosition(p=>{S.me=[p.coords.latitude,p.coords.longitude];meMarker(S.me);res(S.me)},e=>rej(new Error(e.code===1?'Location permission was denied. Allow it in Settings › Safari › Location.':'Could not get your location')),{enableHighAccuracy:true,timeout:12000,maximumAge:30000})})}
+  navigator.geolocation.getCurrentPosition(p=>{S.me=[p.coords.latitude,p.coords.longitude];meMarker(S.me);res(S.me)},e=>rej(new Error(e.code===1?(isIOS?'Location is blocked. On iPhone: Settings › Privacy & Security › Location Services › Safari Websites › While Using the App. Or type a starting town.':'Location is blocked. Click the lock icon by the address bar and allow Location, and check your computer’s location setting. Or type a starting town.'):'Could not get your location — type a starting town instead')),{enableHighAccuracy:true,timeout:12000,maximumAge:30000})})}
 
 /* ---------- avoid areas ---------- */
 function circlePoly(lat,lon,r,n=12){const ring=[];for(let i=0;i<=n;i++){const a=(i%n)/n*2*Math.PI;ring.push([+(lon+r*Math.sin(a)/(111320*Math.cos(lat*Math.PI/180))).toFixed(4),+(lat+r*Math.cos(a)/110540).toFixed(4)])}return ring}
@@ -774,7 +774,7 @@ function startReshape(ev,el,R){if(D.on||S.pickZone||(ev.pointerType==='mouse'&&e
   function done(){clearTimeout(timer);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);if(!map.dragging.enabled())map.dragging.enable();S.reshaping=Date.now()}
   document.addEventListener('pointermove',move,{passive:false});document.addEventListener('pointerup',up);document.addEventListener('pointercancel',up);
   if(ev.pointerType==='mouse'){ev.preventDefault();ev.stopPropagation();begin()}else timer=setTimeout(begin,350)}
-function selectRoute(i){if(i===S.sel)return;S.sel=i;const R=S.routes[i];if(R.stops)S.trip={stops:R.stops,next:1};drawRoutes(false);renderRoutes();toast(R.label+' — '+fmtDur(tTime(R)),2000)}
+function selectRoute(i){if(i===S.sel)return;S.sel=i;const R=S.routes[i];if(R.stops)S.trip={stops:R.stops,next:1};drawRoutes(false);renderRoutes();snapRecent();toast(R.label+' — '+fmtDur(tTime(R)),2000)}
 function renderStrip(){const R=S.routes[S.sel];document.body.classList.toggle('hasroute',!!R);$('#sStart').classList.toggle('hidden',!R);
   if(!R){$('#sLabel').textContent='No route planned yet';$('#sTime').textContent='';$('#sSub').textContent='Plan a trip, then come back to the map.';$('#sRevise').textContent='Plan a route';return}
   const n=S.routes.length,bd=breakdown(R),tot=R.cum[R.cum.length-1]||1,pi=Math.round((bd.interstate||0)/tot*100),roads=topRefs(R).slice(0,3).map(x=>x[0]).join(', ');
@@ -1008,30 +1008,48 @@ function recordRecent(){const stops=S.stops.filter((x,i,a)=>x.cur||x.lat!=null||
   if(stops.length<2||stops.some(x=>!x.cur&&!isFinite(x.lat)))return;
   const key=JSON.stringify(stops.map(x=>x.cur?'me':(x.thru?'v':'')+x.lat.toFixed(4)+','+x.lon.toFixed(4)));
   S.recent=S.recent.filter(r=>r.key!==key);S.recent.unshift({key,at:Date.now(),name:stops.map(x=>short(x.label)).join(' → '),stops,prefs:prefSnap()});
-  S.recent=S.recent.slice(0,5);store.set('recent',S.recent);renderRecent()}
+  S.recent=S.recent.slice(0,5);S.curKey=key;store.set('recent',S.recent);renderRecent();snapRecent()}
+/* keep a copy of the chosen route with the recent trip, so it can be viewed later without re-planning */
+const snapRecent=debounce(async()=>{const t=S.recent[0],R=S.routes[S.sel];if(!t||!R||t.key!==S.curKey||R.kind==='shared')return;
+  try{t.snap=await packRoute(R,S.trip?.stops);t.snapAt=Date.now();t.snapLabel=R.label;store.set('recent',S.recent);renderRecent()}catch(e){}},600);
+async function viewTrip(t){if(!t.snap)return toast('This trip was planned before routes were kept — use Re-plan');
+  try{const R=routeFromData(await unpack(t.snap));R.kind='main';R.label='As planned '+ago(t.snapAt||t.at)+(t.snapLabel?' · '+t.snapLabel.replace(/^(Fastest|#\d+) · /,''):'');
+    forgetShared();if(D.on)endDrive();S.routes=[R];S.sel=0;S.ref=null;S.undo=[];S.tempAvoids=[];S.lastAvoids=[];S.trip={stops:R.stops,next:1};
+    S.stops=t.stops.map(x=>x.cur?{label:'My location',cur:true}:{label:x.label,lat:x.lat,lon:x.lon,thru:!!x.thru});renderStops();
+    $('#notes').innerHTML='';drawRoutes(true);renderRoutes();showTools();if(innerWidth<900)closeSheet();
+    toast('Showing this route as it was planned '+ago(t.snapAt||t.at)+'. Use Re-plan for today’s traffic and roads.',6000);if(S.keys.tt)trafficFor([R])}
+  catch(e){toast('Could not open the saved route — use Re-plan')}}
 function ago(t){const m=Math.round((Date.now()-t)/60000);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':new Date(t).toLocaleDateString([], {month:'short',day:'numeric'})}
 function renderRecent(){$('#recent').innerHTML=S.recent.length?'<h3>Recent trips</h3>'+S.recent.map((t,i)=>`<div class="item"><div class="h">${esc(t.name)}<span>${esc(ago(t.at))}</span></div>
   <div class="d">${esc(PRESETS[t.prefs.preset]?.name||'Custom roads')} · ${esc({auto:'Auto engine',gh:'Road style',tt:'Live traffic'}[t.prefs.engine]||'Auto engine')}${+t.prefs.cityMin?' · bypassing cities':''}</div>
-  <div class="row"><button data-rgo="${i}" class="btn-p">Plan again</button><button data-redit="${i}">Edit</button><button data-rsave="${i}">Save</button><button data-rdel="${i}" aria-label="Remove">Remove</button></div></div>`).join(''):''}
+  <div class="row">${t.snap?`<button data-rview="${i}" class="btn-p">View route</button>`:''}<button data-rgo="${i}"${t.snap?'':' class="btn-p"'}>Re-plan</button><button data-redit="${i}">Edit</button><button data-rsave="${i}">Keep</button><button data-rdel="${i}" aria-label="Remove">Remove</button></div></div>`).join('')
+  +'<p class="muted">View route shows the trip exactly as planned. Re-plan works it out again for today. Keep copies it to Saved trips, which hold up to 25 and don’t roll off.</p>':''}
 function loadTrip(t){S.stops=t.stops.map(x=>x.cur?{label:'My location',cur:true}:{label:x.label,lat:x.lat,lon:x.lon,thru:!!x.thru});Object.assign(S.prefs,t.prefs,{cls:{...S.prefs.cls,...(t.prefs.cls||{})}});saveP();renderStops();renderRoads()}
 $('#recent').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
-  if(d.rgo!=null){loadTrip(S.recent[+d.rgo]);plan()}
+  if(d.rview!=null)viewTrip(S.recent[+d.rview]);
+  else if(d.rgo!=null){loadTrip(S.recent[+d.rgo]);plan()}
   else if(d.redit!=null){loadTrip(S.recent[+d.redit]);$('.body').scrollTop=0;toast('Loaded — change anything, then tap Plan route')}
-  else if(d.rsave!=null){const t=S.recent[+d.rsave];S.saved.unshift({name:t.name,stops:t.stops.map(x=>({...x})),prefs:{...t.prefs,cls:{...t.prefs.cls}}});S.saved=S.saved.slice(0,25);store.set('saved',S.saved);renderSaved();toast('Saved “'+t.name+'”')}
+  else if(d.rsave!=null){const t=S.recent[+d.rsave];S.saved.unshift({name:t.name,stops:t.stops.map(x=>({...x})),prefs:{...t.prefs,cls:{...t.prefs.cls}},snap:t.snap,snapAt:t.snapAt,snapLabel:t.snapLabel,at:t.at});S.saved=S.saved.slice(0,25);store.set('saved',S.saved);renderSaved();toast('Kept “'+t.name+'” in Saved trips')}
   else if(d.rdel!=null){S.recent.splice(+d.rdel,1);store.set('recent',S.recent);renderRecent()}});
-function renderSaved(){$('#saved').innerHTML=S.saved.length?'<h3>Saved trips</h3>'+S.saved.map((t,i)=>`<div class="item"><div class="h">${esc(t.name)}<span>${esc(PRESETS[t.prefs.preset]?.name||'Custom')}</span></div><div class="row"><button data-load="${i}">Load</button><button data-del="${i}">Delete</button></div></div>`).join(''):''}
+function renderSaved(){$('#saved').innerHTML=S.saved.length?'<h3>Saved trips</h3>'+S.saved.map((t,i)=>`<div class="item"><div class="h">${esc(t.name)}<span>${esc(PRESETS[t.prefs.preset]?.name||'Custom')}</span></div><div class="row">${t.snap?`<button data-sview="${i}" class="btn-p">View route</button>`:''}<button data-load="${i}">Re-plan</button><button data-del="${i}">Delete</button></div></div>`).join(''):''}
 $('#saved').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.load!=null){loadTrip(S.saved[+b.dataset.load]);plan()}
+  if(b.dataset.sview!=null)viewTrip(S.saved[+b.dataset.sview]);
+  else if(b.dataset.load!=null){loadTrip(S.saved[+b.dataset.load]);plan()}
   else if(b.dataset.del!=null){S.saved.splice(+b.dataset.del,1);store.set('saved',S.saved);renderSaved()}});
 $('#saveBtn').addEventListener('click',()=>{if(!S.trip)return;const st=S.trip.stops;const name=st[0].label.split(',')[0]+' → '+st[st.length-1].label.split(',')[0];
   const{cls,tol,cityMin,towns,gravel,tolls,ferries,engine,preset}=S.prefs;S.saved.unshift({name,stops:st.map(s=>({label:s.label,lat:s.lat,lon:s.lon,thru:!!s.thru})),prefs:{cls:{...cls},tol,cityMin,towns,gravel,tolls,ferries,engine,preset}});
-  S.saved=S.saved.slice(0,25);store.set('saved',S.saved);renderSaved();toast('Saved “'+name+'”')});
+  S.saved=S.saved.slice(0,25);store.set('saved',S.saved);renderSaved();toast('Saved “'+name+'”');
+  const t=S.saved[0],R=S.routes[S.sel];if(R)packRoute(R,S.trip.stops).then(p=>{t.snap=p;t.snapAt=Date.now();t.snapLabel=R.label;store.set('saved',S.saved);renderSaved()}).catch(()=>{})});
 
 /* ---------- settings ---------- */
 function openSettings(first){$('#launchSet').checked=S.prefs.showLaunch!==false;$('#kGh').value=S.keys.gh;$('#kTt').value=S.keys.tt;$('#kShort').value=S.keys.short||'';$('#voice').checked=S.prefs.voice;$('#alts').checked=S.prefs.alts;$('#baseSel').value=S.prefs.base;$('#testOut').textContent='';
-  $('#setIntro').textContent=first?'Welcome. Byway needs two free keys: GraphHopper plans routes by road type, and TomTom adds live traffic, search and maps. They are stored only in this browser on this phone.':'Keys are stored only in this browser on this phone.';$('#setModal').classList.add('on')}
+  const where=runningIn();$('#setIntro').textContent=(first?'Welcome. Byway needs two free keys: GraphHopper plans routes by road type, and TomTom adds live traffic, search and maps. If you’ve used Byway before, this '+where+' may have cleared its storage — use Open backup file at the bottom to restore everything. ':'')
+    +'These settings are kept only in this '+where+'. The Home Screen app, Safari, Firefox and the laptop each keep their own copy — use Save backup file to copy them across.';$('#setModal').classList.add('on')}
+function runningIn(){const ua=navigator.userAgent;if(navigator.standalone||matchMedia('(display-mode: standalone)').matches)return 'Home Screen app';
+  if(/FxiOS|Firefox/.test(ua))return 'Firefox browser';if(/CriOS|Chrome/.test(ua)&&!/Edg/.test(ua))return 'Chrome browser';if(/Edg/.test(ua))return 'Edge browser';return isIOS?'Safari browser':'browser'}
+function keepStorage(){try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}}
 $('#openSet').addEventListener('click',e=>{e.stopPropagation();openSettings(false)});
-$('#setSave').addEventListener('click',()=>{if($('#kGh').value.trim()!==S.keys.gh)store.set('ghNoFlex',0);S.keys={gh:$('#kGh').value.trim(),tt:$('#kTt').value.trim(),short:$('#kShort').value.trim().replace(/\/+$/,'')};store.set('keys',S.keys);S.prefs.voice=$('#voice').checked;S.prefs.alts=$('#alts').checked;S.prefs.showLaunch=$('#launchSet').checked;S.prefs.base=$('#baseSel').value;saveP();setBase();$('#setModal').classList.remove('on')});
+$('#setSave').addEventListener('click',()=>{keepStorage();if($('#kGh').value.trim()!==S.keys.gh)store.set('ghNoFlex',0);S.keys={gh:$('#kGh').value.trim(),tt:$('#kTt').value.trim(),short:$('#kShort').value.trim().replace(/\/+$/,'')};store.set('keys',S.keys);S.prefs.voice=$('#voice').checked;S.prefs.alts=$('#alts').checked;S.prefs.showLaunch=$('#launchSet').checked;S.prefs.base=$('#baseSel').value;saveP();setBase();$('#setModal').classList.remove('on')});
 $('#testKeys').addEventListener('click',async()=>{const out=$('#testOut'),gh=$('#kGh').value.trim(),tt=$('#kTt').value.trim();out.textContent='Testing…';const r=[];
   if(gh){try{await getJSON('https://graphhopper.com/api/1/route?'+new URLSearchParams({key:gh,point:'38.0,-84.5',profile:'car',calc_points:'false'})+'&point=38.1,-84.6');
       let flex='road preferences allowed';
@@ -1062,11 +1080,13 @@ function applyBackup(d){const out=[];
     for(const k of Object.keys(p))if(!(k in DEF))delete p[k];S.prefs=p;saveP();out.push('settings'+(p.zones.length?' and '+p.zones.length+' avoid zone'+(p.zones.length>1?'s':''):''))}
   if(Array.isArray(d.saved)){const have=new Set(S.saved.map(t=>t.name+JSON.stringify(t.stops)));let n=0;
     for(const t of d.saved){if(!t||!Array.isArray(t.stops)||t.stops.some(s=>!s||!s.cur&&(!isFinite(s.lat)||!isFinite(s.lon))))continue;
-      const tr={name:String(t.name||'Saved trip'),stops:t.stops.map(s=>s.cur?{cur:true,label:'My location'}:{label:String(s.label||''),lat:+s.lat,lon:+s.lon}),prefs:Object.assign({},t.prefs||{})};
+      const tr={name:String(t.name||'Saved trip'),stops:t.stops.map(s=>s.cur?{cur:true,label:'My location'}:{label:String(s.label||''),lat:+s.lat,lon:+s.lon,thru:!!s.thru}),prefs:Object.assign({},t.prefs||{})};
+      if(typeof t.snap==='string'&&/^[gj]\./.test(t.snap)){tr.snap=t.snap;tr.snapAt=+t.snapAt||0;tr.snapLabel=String(t.snapLabel||'')}
       const k=tr.name+JSON.stringify(tr.stops);if(have.has(k))continue;have.add(k);S.saved.push(tr);n++}
     S.saved=S.saved.slice(0,50);store.set('saved',S.saved);out.push(n+' saved trip'+(n===1?'':'s'))}
   if(Array.isArray(d.recent)&&!S.recent.length){S.recent=d.recent.filter(t=>t&&Array.isArray(t.stops)&&t.stops.length>1&&t.stops.every(x=>x&&(x.cur||isFinite(x.lat)&&isFinite(x.lon)))).slice(0,5)
-      .map(t=>({key:String(t.key||Math.random()),at:+t.at||Date.now(),name:String(t.name||'Trip'),stops:t.stops.map(x=>x.cur?{cur:true,label:'My location'}:{label:String(x.label||''),lat:+x.lat,lon:+x.lon}),prefs:Object.assign({},t.prefs||{})}));
+      .map(t=>({key:String(t.key||Math.random()),at:+t.at||Date.now(),name:String(t.name||'Trip'),stops:t.stops.map(x=>x.cur?{cur:true,label:'My location'}:{label:String(x.label||''),lat:+x.lat,lon:+x.lon,thru:!!x.thru}),prefs:Object.assign({},t.prefs||{}),
+        ...(typeof t.snap==='string'&&/^[gj]\./.test(t.snap)?{snap:t.snap,snapAt:+t.snapAt||0,snapLabel:String(t.snapLabel||'')}:{})}));
     store.set('recent',S.recent);renderRecent();if(S.recent.length)out.push(S.recent.length+' recent trip'+(S.recent.length>1?'s':''))}
   $('#voice').checked=S.prefs.voice;$('#alts').checked=S.prefs.alts;$('#baseSel').value=S.prefs.base;
   $('#trafLayer').checked=S.prefs.traffic;$('#autoTraf').checked=S.prefs.autoTraffic;$('#alertMin').value=String(S.prefs.alertMin);
@@ -1118,7 +1138,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-01.10';
+const APP_VERSION='2026-12-03.1';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
@@ -1203,22 +1223,25 @@ async function pack(o){const j=JSON.stringify(o);if(window.CompressionStream){tr
 async function unpack(t){const k=t.slice(0,2),u=unb64u(t.slice(2));
   if(k==='g.'){if(!window.DecompressionStream)throw new Error('This browser is too old to open Byway links');return JSON.parse(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).text())}
   return JSON.parse(new TextDecoder().decode(u))}
-async function bywayLink(){const R=S.routes[S.sel];if(!R)throw new Error('no route');const cl=Math.min,last=R.coords.length-1,ix=i=>cl(Math.max(0,i|0),last);
-  const forced=[...R.instr.map(x=>ix(x.idx)),...R.classes.flatMap(([a,b])=>[ix(a),ix(b)]),...(R.refs||[]).filter(r=>r[2]).flatMap(([a,b])=>[ix(a),ix(b)])];
-  let url='',packed='';for(const tol of [25,50,90]){const{out,map}=thin(R.coords,tol,forced),m=i=>map[ix(i)];
+async function packRoute(R,stops){const cl=Math.min,last=R.coords.length-1,ix=i=>cl(Math.max(0,i|0),last);
+  const forced=[...R.instr.map(x=>ix(x.idx)),...R.classes.flatMap(([a,b])=>[ix(a),ix(b)]),...(R.refs||[]).filter(r=>r[2]).flatMap(([a,b])=>[ix(a),ix(b)])];let packed='';
+  for(const tol of [25,50,90]){const{out,map}=thin(R.coords,tol,forced),m=i=>map[ix(i)];
     const o={v:1,t:tripTitle(),at:Date.now(),e:R.engine,d:Math.round(R.dist),tm:Math.round(R.time),tt:R.tt?Math.round(R.tt.time):0,
-      st:(S.trip?.stops||[]).map(x=>[+(+x.lat).toFixed(5),+(+x.lon).toFixed(5),String(x.label||'').slice(0,60),x.thru?1:0]),
+      st:(stops||R.stops||S.trip?.stops||[]).map(x=>[+(+x.lat).toFixed(5),+(+x.lon).toFixed(5),String(x.label||'').slice(0,60),x.thru?1:0]),
       c:polyEnc(out),i:R.instr.map(x=>[m(x.idx),x.text]),cl:R.classes.map(([a,b,k])=>[m(a),m(b),k]),rf:(R.refs||[]).filter(r=>r[2]).map(([a,b,r])=>[m(a),m(b),String(r)])};
-    packed=await pack(o);url=location.origin+location.pathname+'#r='+packed;if(url.length<12000)break}
+    packed=await pack(o);if(packed.length<11800)break}
+  return packed}
+function routeFromData(d){const R=finish({engine:d.e||'gh',coords:polyDec(d.c),dist:d.d,time:d.tm,delay:0,instr:(d.i||[]).map(([idx,text])=>({idx,text:String(text),street:''})),
+    classes:(d.cl||[]).map(([a,b,k])=>[a,b,String(k)]),refs:d.rf||[],traffic:[],label:''});
+  if(d.tt)R.tt={time:d.tt,delay:0};R.stops=(d.st||[]).map(([lat,lon,label,thru])=>({lat:+lat,lon:+lon,label:String(label),thru:!!thru}));return R}
+async function bywayLink(){const R=S.routes[S.sel];if(!R)throw new Error('no route');const packed=await packRoute(R,S.trip?.stops);let url=location.origin+location.pathname+'#r='+packed;
   S.linkShort=false;S.linkError='';
   if(S.keys.short){try{const j=await getJSON(S.keys.short+'/new',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({d:packed,t:tripTitle()})},10000);
       if(j&&/^https:\/\//.test(j.url)){S.linkShort=true;return j.url}}catch(e){S.linkError=e.message}}
   return url}
 function forgetShared(){if(location.hash.startsWith('#r=')){try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}S.shared=false;document.body.classList.remove('shared')}
 async function loadShared(h){try{const d=await unpack(h.slice(3));if(!d||d.v!==1||!d.c)throw new Error('bad');
-    const R=finish({engine:d.e||'gh',coords:polyDec(d.c),dist:d.d,time:d.tm,delay:0,instr:(d.i||[]).map(([idx,text])=>({idx,text:String(text),street:''})),
-      classes:(d.cl||[]).map(([a,b,k])=>[a,b,String(k)]),refs:d.rf||[],traffic:[],label:''});
-    if(d.tt)R.tt={time:d.tt,delay:0};R.kind='shared';R.stops=(d.st||[]).map(([lat,lon,label,thru])=>({lat:+lat,lon:+lon,label:String(label),thru:!!thru}));R.label='Shared · '+(d.t||'route');
+    const R=routeFromData(d);R.kind='shared';R.label='Shared · '+(d.t||'route');
     S.shared=true;document.body.classList.add('shared');S.routes=[R];S.sel=0;S.ref=null;S.undo=[];S.trip={stops:R.stops,next:1};S.lastAvoids=[];
     closeLaunch();$('#setModal').classList.remove('on');drawRoutes(true);renderRoutes();closeSheet();showTools();
     toast('Shared route: '+(d.t||'')+(d.at?' (planned '+new Date(d.at).toLocaleDateString([],{month:'short',day:'numeric'})+')':'')+'. Tap Start to drive it, or Directions for the turn list.',8000);
@@ -1228,6 +1251,7 @@ let shareBlob=null,shareFile=null;
 async function openShare(){if(!S.routes[S.sel])return toast('Plan a route first');updateLinks();const sm=tripSummary(),link=gmapsLink(S.routes[S.sel],0,null,3);
   let blink='';try{blink=await bywayLink()}catch(e){}S.bywayLink=blink;$('#shByway').disabled=!blink;
   $('#shByway').textContent=S.linkShort?'Send Byway link (short, exact route)…':'Send Byway link (exact route)…';
+  if(!S.keys.short)toast('Short links are off in this '+runningIn()+' — add your short-link address in Settings (or restore a backup)',6000);
   if(S.keys.short&&!S.linkShort)toast('Short-link service didn’t answer'+(S.linkError?' ('+S.linkError+')':'')+' — using the full-length link',6000);
   const text=sm.title+'\n'+sm.line+(sm.roads?'\nMain roads: '+sm.roads:'')+(blink?'\n\nOpen the exact route in Byway (no sign-up needed):\n'+blink:'')+'\n\nOr open in Google Maps (it may pick some different roads):\n'+link;S.shareText=text;
   $('#shMail').href='mailto:?subject='+encodeURIComponent('Route: '+sm.title)+'&body='+encodeURIComponent(text);$('#shSms').href='sms:&body='+encodeURIComponent(text);
