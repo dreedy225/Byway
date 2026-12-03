@@ -82,6 +82,7 @@ body.driving #setFab{display:none}
 #mapTools button{padding:0 12px}
 #mapTools button{box-shadow:0 4px 12px rgba(0,0,0,.25)}
 #mapTools #viaBtn.on{background:var(--mag);border-color:var(--mag);color:#fff}
+body.sheetup #panelBtn{display:none}
 body.sheetup #mapTools,body.driving #mapTools{display:none}
 @media(min-width:900px){body.sheetup:not(.driving) #mapTools{display:flex;left:436px}}
 .shw{background:none;border:0}
@@ -204,7 +205,7 @@ body.driving.sheetup #banner{display:none}
 <body class="sheetup">
 <div id="map" aria-label="Map"></div>
 <button id="setFab" class="btn-d">Settings</button>
-<div id="mapTools" class="hidden"><button id="viaBtn">Via road</button><button id="undoBtn" class="hidden">Undo</button><button id="clearMap">Clear</button><button id="shareMap">Share</button></div>
+<div id="mapTools" class="hidden"><button id="panelBtn" class="btn-d">Show panel</button><button id="viaBtn">Via road</button><button id="undoBtn" class="hidden">Undo</button><button id="clearMap">Clear</button><button id="shareMap">Share</button></div>
 <div id="strip" aria-label="Selected route"><div class="rt"><b id="sLabel"></b><span class="big" id="sTime"></span></div><div class="sub" id="sSub"></div>
   <div class="row" style="margin-top:8px"><button id="sRevise">Revise</button><button id="sStart" class="btn-p">Start</button></div></div>
 
@@ -335,6 +336,8 @@ body.driving.sheetup #banner{display:none}
 <div class="modal" id="setModal" role="dialog" aria-modal="true" aria-labelledby="setH"><div class="box">
   <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:-18px;background:var(--panel);padding:6px 0;z-index:2"><h2 id="setH" style="margin:0">Settings</h2><span style="display:flex;gap:8px"><button id="exitBtn">Exit Byway</button><button id="setClose" class="btn-d" aria-label="Close settings">Close</button></span></div>
   <p class="muted" id="setIntro">Byway uses two free services. Keys are stored only in this browser on this phone.</p>
+  <div class="note" id="svcNote"></div>
+  <details id="ownKeys"><summary style="min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer">Use my own keys instead (optional)</summary>
   <label for="kGh">GraphHopper key (road-style routing)</label>
   <input type="password" id="kGh" autocomplete="off" spellcheck="false">
   <p class="muted">Free sign-up at <a href="https://graphhopper.com/dashboard/#/register" target="_blank" rel="noopener">graphhopper.com</a> → API Keys.</p>
@@ -343,7 +346,8 @@ body.driving.sheetup #banner{display:none}
   <p class="muted">Free sign-up at <a href="https://developer.tomtom.com/user/register" target="_blank" rel="noopener">developer.tomtom.com</a> → Keys.</p>
   <label for="kShort">Short-link service address (optional)</label>
   <input type="text" id="kShort" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://byway.yourname.workers.dev">
-  <p class="muted">Your Cloudflare Worker. When set, shared Byway links are short. Leave empty to send full-length links.</p>
+  <p class="muted">Leave empty to use your Byway service (byway.dreedy225.workers.dev). Keys typed above are used instead of the service's keys, in this browser only.</p>
+  </details>
   <div class="note" style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span>Road types, city bypasses and the routing engine are on the Roads screen.</span><button id="setRoads" style="flex:none">Open Roads</button></div>
   <label class="chk"><input type="checkbox" id="voice"> Spoken directions</label>
   <label class="chk"><input type="checkbox" id="alts"> Show alternative routes</label>
@@ -459,6 +463,14 @@ const DEF={showLaunch:true,engine:'auto',preset:'modern',cls:{...PRESETS.modern.
 const S={keys:store.get('keys',{gh:'',tt:''}),prefs:Object.assign({},DEF,store.get('prefs',{})),stops:[{label:'My location',cur:true},{label:''}],
   routes:[],sel:0,ref:null,trip:null,tempAvoids:[],lastAvoids:[],me:null,saved:store.get('saved',[]),recent:store.get('recent',[]),paused:store.get('paused',null),incs:[],places:[],pickZone:false};
 const D={on:false};
+/* Byway service (your Cloudflare Worker): holds the keys as secrets and makes short links */
+const DEFAULT_SVC='https://byway.dreedy225.workers.dev';
+const svc=()=>(S.keys.short||DEFAULT_SVC).replace(/\/+$/,'');
+S.proxy=store.get('proxy',{gh:false,tt:false});
+const hasGH=()=>!!S.keys.gh||!!S.proxy.gh, hasTT=()=>!!S.keys.tt||!!S.proxy.tt, hasGHf=hasGH, hasTTf=hasTT;
+function ghU(path,q){const p=new URLSearchParams(q||{});if(S.keys.gh){p.set('key',S.keys.gh);return 'https://graphhopper.com/api/1/'+path+'?'+p}return svc()+'/gh/'+path+'?'+p}
+function ttU(path,q){const p=new URLSearchParams(q||{});if(S.keys.tt){p.set('key',S.keys.tt);return 'https://api.tomtom.com/'+path+'?'+p}return svc()+'/tt/'+path+'?'+p}
+async function initService(){try{const j=await getJSON(svc()+'/config',{},5000);S.proxy={gh:!!(j&&j.gh),tt:!!(j&&j.tt)}}catch(e){S.proxy={gh:false,tt:false}}store.set('proxy',S.proxy);return S.proxy}
 const saveP=()=>store.set('prefs',S.prefs);
 if(!store.get('autoEng',0)){S.prefs.engine='auto';store.set('autoEng',1);saveP()}
 
@@ -471,13 +483,13 @@ map.createPane('labels');map.getPane('labels').style.zIndex=450;map.getPane('lab
 /* 512px tiles shown one zoom level down = twice the detail, so text and road shields stay sharp on iPhone screens */
 const TT512={tileSize:512,zoomOffset:-1,minZoom:1,maxZoom:22,maxNativeZoom:22};
 function setBase(){if(base)map.removeLayer(base);if(labels)map.removeLayer(labels);labels=null;const dark=matchMedia('(prefers-color-scheme: dark)').matches,st=dark?'night':'main';
-  if(S.keys.tt&&S.prefs.base!=='osm'){const k=encodeURIComponent(S.keys.tt);
-    base=L.tileLayer('https://api.tomtom.com/map/1/tile/basic/'+st+'/{z}/{x}/{y}.png?tileSize=512&view=Unified&key='+k,{...TT512,attribution:'© TomTom © OpenStreetMap'});
-    labels=L.tileLayer('https://api.tomtom.com/map/1/tile/labels/'+st+'/{z}/{x}/{y}.png?tileSize=512&view=Unified&key='+k,{...TT512,pane:'labels'})}
+  if(hasTT()&&S.prefs.base!=='osm'){
+    base=L.tileLayer(ttU('map/1/tile/basic/'+st+'/{z}/{x}/{y}.png',{tileSize:'512',view:'Unified'}),{...TT512,attribution:'© TomTom © OpenStreetMap'});
+    labels=L.tileLayer(ttU('map/1/tile/labels/'+st+'/{z}/{x}/{y}.png',{tileSize:'512',view:'Unified'}),{...TT512,pane:'labels'})}
   else base=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'});
   base.addTo(map);base.bringToBack();if(labels)labels.addTo(map);setTraffic()}
 function setTraffic(){if(traf){map.removeLayer(traf);traf=null}
-  if(S.prefs.traffic&&S.keys.tt){traf=L.tileLayer('https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?tileSize=512&key='+encodeURIComponent(S.keys.tt),{...TT512,opacity:.8,zIndex:5});traf.addTo(map)}}
+  if(S.prefs.traffic&&hasTT()){traf=L.tileLayer(ttU('traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png',{tileSize:'512'}),{...TT512,opacity:.8,zIndex:5});traf.addTo(map)}}
 map.on('moveend',()=>{const c=map.getCenter();store.set('view',[c.lat,c.lng,map.getZoom()])});
 map.on('dragstart',()=>{if(D.on){D.follow=false;$('#recenter').style.display='block'}});
 function meMarker(p,acc){if(!meMk){meMk=L.circleMarker(p,{radius:9,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}else meMk.setLatLng(p)}
@@ -538,9 +550,9 @@ async function routeGHBasic(pts,url,send,alts){
   if(S.prefs.engine!=='auto'){note(msg);toast('Basic GraphHopper routing — see the note on the Route screen',6000)}
   return j.paths.map((p,i)=>{const R=normGH(p,i);R.label+=' (basic)';return R})}
 async function routeGH(pts,{avoids=[],alts=false,plain=false}={}){
-  const key=S.keys.gh;if(!key)throw new Error('Add a GraphHopper key in Settings, or switch the engine to Live traffic on the Roads tab.');
+  if(!hasGH())throw new Error('GraphHopper isn’t available — check your Byway service in Settings, or switch the engine to Live traffic on the Roads tab.');
   if(pts.length>5)throw new Error('The free GraphHopper plan allows a start, a destination and 3 stops.');
-  const url='https://graphhopper.com/api/1/route?key='+encodeURIComponent(key);
+  const url=ghU('route');
   const send=b=>getJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)},35000);
   if(!plain&&ghRefused())return routeGHBasic(pts,url,send,alts);
   const body={points:pts.map(p=>[+p[1].toFixed(6),+p[0].toFixed(6)]),profile:'car',locale:'en',instructions:true,calc_points:true,points_encoded:false,details:['road_class','street_ref']};
@@ -575,8 +587,8 @@ function normTT(r,i){const coords=[];r.legs.forEach(l=>l.points.forEach(p=>coord
    traffic:secs.filter(s=>s.sectionType==='TRAFFIC').map(s=>({a:s.startPointIndex,b:s.endPointIndex,delay:s.delayInSeconds||0,cat:s.simpleCategory||''})),
    label:i?'Alternative '+i:'Your route'})}
 async function routeTT(pts,o={}){const{avoids=[],alts=false,plain=false}=o;
-  const key=S.keys.tt;if(!key)throw new Error('Add a TomTom key in Settings.');const p=S.prefs;
-  const q=new URLSearchParams({key,traffic:'true',travelMode:'car',instructionsType:'text',language:'en-US',routeType:'fastest'});
+  if(!hasTT())throw new Error('TomTom isn’t available — check your Byway service in Settings.');const p=S.prefs;
+  const q=new URLSearchParams({traffic:'true',travelMode:'car',instructionsType:'text',language:'en-US',routeType:'fastest'});
   q.append('sectionType','traffic');q.append('sectionType','motorway');
   let thrill=false;
   if(!plain){if(LV[p.cls.interstate]<0.45)q.append('avoid','motorways');if(p.tolls)q.append('avoid','tollRoads');if(p.ferries)q.append('avoid','ferries');if(p.gravel)q.append('avoid','unpavedRoads');
@@ -585,20 +597,20 @@ async function routeTT(pts,o={}){const{avoids=[],alts=false,plain=false}=o;
   const order={inc:0,zone:1,city:2};
   const rects=plain?[]:avoids.slice().sort((a,b)=>order[a.kind]-order[b.kind]).slice(0,10).map(a=>({southWestCorner:{latitude:a.rect[0],longitude:a.rect[1]},northEastCorner:{latitude:a.rect[2],longitude:a.rect[3]}}));
   let useCircle=(o.thru||[]).some(Boolean);
-  const go=()=>{const url='https://api.tomtom.com/routing/1/calculateRoute/'+pts.map((x,i)=>useCircle&&o.thru[i]?'circle('+x[0].toFixed(6)+','+x[1].toFixed(6)+',150)':x[0].toFixed(6)+','+x[1].toFixed(6)).join(':')+'/json?'+q;
+  const go=()=>{const url=ttU('routing/1/calculateRoute/'+pts.map((x,i)=>useCircle&&o.thru[i]?'circle('+x[0].toFixed(6)+','+x[1].toFixed(6)+',150)':x[0].toFixed(6)+','+x[1].toFixed(6)).join(':')+'/json',q);
     return rects.length?getJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avoidAreas:{rectangles:rects}})},35000):getJSON(url,{},35000)};
   let j;try{j=await go()}catch(e0){if(useCircle){useCircle=false;try{j=await go()}catch(e){}}}
   if(!j)try{j=await go()}catch(e){if(!thrill&&!q.has('maxAlternatives'))throw e;q.set('routeType','fastest');q.delete('hilliness');q.delete('windingness');q.delete('maxAlternatives');j=await go()}
   return j.routes.map(normTT)}
 /* Auto: GraphHopper when it can do the whole job; TomTom when the trip needs avoid areas
    (city bypass, avoid zones, traffic detours) that GraphHopper's free plan can't handle. */
-async function autoRoute(pts,o){const hasTT=!!S.keys.tt,hasGH=!!S.keys.gh,areas=(o.avoids||[]).length>0;
+async function autoRoute(pts,o){const hasTT=hasTTf(),hasGH=hasGHf(),areas=(o.avoids||[]).length>0;
   if(!hasGH&&!hasTT)throw new Error('Add a key in Settings first.');
   if(!hasGH)return routeTT(pts,o);
   if(!ghRefused()){try{const r=await routeGH(pts,o);if(!/\(basic\)/.test(r[0].label)||!areas||!hasTT)return r}catch(e){if(!hasTT)throw e}}
   if(areas&&hasTT){try{return await routeTT(pts,o)}catch(e){note('TomTom could not plan this ('+e.message+'); used GraphHopper without city bypass.')}}
   return routeGH(pts,o)}
-async function ghThenTT(pts,o){try{return await routeGH(pts,o)}catch(e){if(!S.keys.tt||o.plain)throw e;note(e.message+' — showing a TomTom route instead.');return routeTT(pts,o)}}
+async function ghThenTT(pts,o){try{return await routeGH(pts,o)}catch(e){if(!hasTT()||o.plain)throw e;note(e.message+' — showing a TomTom route instead.');return routeTT(pts,o)}}
 const engineRoute=(pts,o)=>S.prefs.engine==='tt'?routeTT(pts,o):S.prefs.engine==='gh'?ghThenTT(pts,o):autoRoute(pts,o);
 
 /* ---------- planning ---------- */
@@ -746,15 +758,15 @@ function altMenu(i,latlng){const Q=S.routes[i],R=S.routes[S.sel],div=document.cr
     const n=nearest(Q,[latlng.lat,latlng.lng]),c=Q.coords,pt=[c[n.i][0]+(c[Math.min(n.i+1,c.length-1)][0]-c[n.i][0])*n.t,c[n.i][1]+(c[Math.min(n.i+1,c.length-1)][1]-c[n.i][1])*n.t];
     insertThru(pt,nearest(R,pt).along)})}
 /* tap mode: easier than dragging on a phone */
-function showTools(){const on=!!S.routes.length;$('#mapTools').classList.toggle('hidden',!on);$('#undoBtn').classList.toggle('hidden',!(S.undo&&S.undo.length));
+function showTools(){const on=!!S.routes.length;$('#mapTools').classList.remove('hidden');['#viaBtn','#clearMap','#shareMap'].forEach(k=>$(k).classList.toggle('hidden',!on));$('#undoBtn').classList.toggle('hidden',!(S.undo&&S.undo.length));
   $('#viaBtn').classList.toggle('on',!!S.pickVia);$('#viaBtn').textContent=S.pickVia?'Cancel':'Via road'}
 /* traffic-now time for any route, by asking TomTom to follow that exact path */
-async function trafficFor(list){if(!S.keys.tt)return;
+async function trafficFor(list){if(!hasTT())return;
   await pool(list,3,async R=>{if(R.engine==='tt'){R.tt={time:R.time,delay:R.delay||0};return}
     const c=R.coords,step=Math.max(1,Math.ceil(c.length/150)),sp=[];for(let k=0;k<c.length;k+=step)sp.push({latitude:+c[k][0].toFixed(5),longitude:+c[k][1].toFixed(5)});
     sp.push({latitude:+c[c.length-1][0].toFixed(5),longitude:+c[c.length-1][1].toFixed(5)});
-    const q=new URLSearchParams({key:S.keys.tt,traffic:'true',routeType:'fastest',travelMode:'car',routeRepresentation:'summaryOnly',computeTravelTimeFor:'all'});
-    try{const j=await getJSON('https://api.tomtom.com/routing/1/calculateRoute/'+f5(c[0])+':'+f5(c[c.length-1])+'/json?'+q,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({supportingPoints:sp})},25000);
+    const q={traffic:'true',routeType:'fastest',travelMode:'car',routeRepresentation:'summaryOnly',computeTravelTimeFor:'all'};
+    try{const j=await getJSON(ttU('routing/1/calculateRoute/'+f5(c[0])+':'+f5(c[c.length-1])+'/json',q),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({supportingPoints:sp})},25000);
       const su=j.routes&&j.routes[0]&&j.routes[0].summary;if(su&&Math.abs(su.lengthInMeters-R.dist)<R.dist*.08)R.tt={time:su.travelTimeInSeconds,delay:su.trafficDelayInSeconds||0}}catch(e){}});
   relabel();drawRoutes(false);renderRoutes()}
 /* press on your route and drag it onto another road; touch needs a short press first so normal panning still works */
@@ -796,11 +808,11 @@ function updateLinks(){const R=S.routes[S.sel];if(!R)return;const tot=R.cum[R.cu
 
 /* ---------- geocoding & stops UI ---------- */
 async function geocode(q){const c=S.me||[map.getCenter().lat,map.getCenter().lng];
-  if(S.keys.tt){const j=await getJSON('https://api.tomtom.com/search/2/search/'+encodeURIComponent(q)+'.json?'+new URLSearchParams({key:S.keys.tt,limit:'6',typeahead:'true',countrySet:'US,CA',lat:c[0].toFixed(4),lon:c[1].toFixed(4)}));
+  if(hasTT()){const j=await getJSON(ttU('search/2/search/'+encodeURIComponent(q)+'.json',{limit:'6',typeahead:'true',countrySet:'US,CA',lat:c[0].toFixed(4),lon:c[1].toFixed(4)}));
     return(j.results||[]).map(r=>({label:(r.poi?.name?r.poi.name+', ':'')+(r.address?.freeformAddress||''),lat:r.position.lat,lon:r.position.lon}))}
-  if(S.keys.gh){const j=await getJSON('https://graphhopper.com/api/1/geocode?'+new URLSearchParams({q,locale:'en',limit:'6',key:S.keys.gh,point:c[0].toFixed(4)+','+c[1].toFixed(4)}));
+  if(hasGH()){const j=await getJSON(ghU('geocode',{q,locale:'en',limit:'6',point:c[0].toFixed(4)+','+c[1].toFixed(4)}));
     return(j.hits||[]).map(h=>({label:[h.name,h.city,h.state].filter((v,i,a)=>v&&a.indexOf(v)===i).join(', '),lat:h.point.lat,lon:h.point.lng}))}
-  throw new Error('Add a key in Settings to search for places')}
+  throw new Error('Place search isn’t available — check your Byway service in Settings')}
 function renderStops(){const n=S.stops.length;
   $('#stops').innerHTML=S.stops.map((s,i)=>{const first=!i,last=i===n-1;
     return `<div class="stop"><span class="dot ${first?'':last?'b':s.thru?'t':'v'}"></span><input type="text" id="st${i}" data-i="${i}" value="${esc(s.label||'')}" placeholder="${first?'Start':last?'Destination':'Stop '+i}" autocomplete="off" enterkeyhint="search" aria-label="${first?'Start':last?'Destination':s.thru?'Pass-through point':'Stop '+i}"${s.thru?' readonly':''}>
@@ -857,12 +869,12 @@ function matchInc(R,inc,lo,hi){const g=inc.geometry;if(!g)return null;const raw=
   if(g.type==='Point'){if(n[0].d>60)return null}
   else{if(n.filter(x=>x.d<150).length<Math.min(2,smp.length))return null;if(smp.length>1&&n[n.length-1].along<n[0].along-30)return null}
   const first=n.reduce((a,b)=>a.along<b.along?a:b);return{along:first.along,pts}}
-async function scanTraffic(R,fromAlong=0,maxM=Infinity){const key=S.keys.tt;if(!key)throw new Error('Add a TomTom key in Settings to check traffic.');
+async function scanTraffic(R,fromAlong=0,maxM=Infinity){if(!hasTT())throw new Error('Traffic isn’t available — check your Byway service in Settings.');
   const total=R.cum[R.cum.length-1],end=Math.min(total,fromAlong+maxM),chunkM=Math.max(30000,(end-fromAlong)/25),chunks=[];
   let i0=Math.max(0,R.cum.findIndex(c=>c>=fromAlong)-1);
   while(i0<R.coords.length-1&&R.cum[i0]<end){let i1=i0+1;while(i1<R.coords.length-1&&R.cum[i1]-R.cum[i0]<chunkM&&R.cum[i1]<end)i1++;chunks.push([i0,i1]);i0=i1}
   const res=await pool(chunks,4,async([a,b])=>{let s=90,w=180,n=-90,e=-180;for(let k=a;k<=b;k++){const [la,lo]=R.coords[k];s=Math.min(s,la);n=Math.max(n,la);w=Math.min(w,lo);e=Math.max(e,lo)}
-    const j=await getJSON('https://api.tomtom.com/traffic/services/5/incidentDetails?'+new URLSearchParams({key,bbox:[w-.01,s-.01,e+.01,n+.01].map(v=>v.toFixed(5)).join(','),fields:TTF,language:'en-US',timeValidityFilter:'present'}));
+    const j=await getJSON(ttU('traffic/services/5/incidentDetails',{bbox:[w-.01,s-.01,e+.01,n+.01].map(v=>v.toFixed(5)).join(','),fields:TTF,language:'en-US',timeValidityFilter:'present'}));
     return{a,b,list:j.incidents||[]}});
   const seen=new Set(),out=[];let errs=0,lastErr=null;
   for(const r of res){if(!r||r.err){errs++;lastErr=r&&r.err;continue}
@@ -938,13 +950,13 @@ function updateBanner(speed){const R=S.routes[S.sel];if(!R)return;const tot=R.cu
   if(rem<45&&D.along>0&&S.trip.next>=S.trip.stops.length-1)arrive()}
 function arrive(){speak('You have arrived');toast('You have arrived',6000);endDrive()}
 function endDrive(){stopWatch();clearInterval(D.timer);D.on=false;D.paused=false;document.body.classList.remove('driving','paused','sheetup');$('#backDrive').classList.add('hidden');$('#recenter').style.display='none';$('#alert').style.display='none';updateLinks()}
-async function reroute(msg){if(!S.keys.gh&&!S.keys.tt){if(Date.now()-(D.offWarn||0)>60000){D.offWarn=Date.now();toast('Off the route — head back to the coloured line',5000);speak('You are off the route. Head back to the highlighted road.')}return}
+async function reroute(msg){if(!hasGH()&&!hasTT()){if(Date.now()-(D.offWarn||0)>60000){D.offWarn=Date.now();toast('Off the route — head back to the coloured line',5000);speak('You are off the route. Head back to the highlighted road.')}return}
   if(D.busy)return;D.busy=true;toast(msg);speak('Recalculating');
   try{const stops=remainingStops();S.routes=await computeRoutes(stops,{alts:false,ref:false});S.sel=0;S.trip={stops,next:1};newRoute()}
   catch(e){toast('Reroute failed: '+e.message)}finally{D.busy=false}}
 async function addTripStop(st){if(S.prefs.engine!=='tt'&&S.trip.stops.length-S.trip.next+2>5)return toast('The free GraphHopper plan allows 3 stops at a time');
   S.trip.stops.splice(S.trip.next,0,st);await reroute('Adding '+st.label)}
-async function autoTraffic(){if(!D.on||D.paused||!S.prefs.autoTraffic||!S.keys.tt||D.busy)return;if(Date.now()-D.lastTraf<240000)return;D.lastTraf=Date.now();const R=S.routes[S.sel];
+async function autoTraffic(){if(!D.on||D.paused||!S.prefs.autoTraffic||!hasTT()||D.busy)return;if(Date.now()-D.lastTraf<240000)return;D.lastTraf=Date.now();const R=S.routes[S.sel];
   try{const list=await scanTraffic(R,D.along,160000);S.incs=list;renderIncs();const x=list.find(i=>isBig(i)&&!D.alerted.has(i.id));
     if(x){D.alerted.add(x.id);const a=$('#alert');
       a.innerHTML=`<b>${esc(x.label)}${x.roads?' on '+esc(x.roads):''}</b> — ${fmtMi(x.ahead)} ahead${x.delay>30?', about '+fmtDur(x.delay)+' delay':''}.<div class="row" style="margin-top:8px"><button id="alAround" class="btn-p">Route around</button><button id="alDismiss">Dismiss</button></div>`;
@@ -1017,7 +1029,7 @@ async function viewTrip(t){if(!t.snap)return toast('This trip was planned before
     forgetShared();if(D.on)endDrive();S.routes=[R];S.sel=0;S.ref=null;S.undo=[];S.tempAvoids=[];S.lastAvoids=[];S.trip={stops:R.stops,next:1};
     S.stops=t.stops.map(x=>x.cur?{label:'My location',cur:true}:{label:x.label,lat:x.lat,lon:x.lon,thru:!!x.thru});renderStops();
     $('#notes').innerHTML='';drawRoutes(true);renderRoutes();showTools();if(innerWidth<900)closeSheet();
-    toast('Showing this route as it was planned '+ago(t.snapAt||t.at)+'. Use Re-plan for today’s traffic and roads.',6000);if(S.keys.tt)trafficFor([R])}
+    toast('Showing this route as it was planned '+ago(t.snapAt||t.at)+'. Use Re-plan for today’s traffic and roads.',6000);if(hasTT())trafficFor([R])}
   catch(e){toast('Could not open the saved route — use Re-plan')}}
 function ago(t){const m=Math.round((Date.now()-t)/60000);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':new Date(t).toLocaleDateString([], {month:'short',day:'numeric'})}
 function renderRecent(){$('#recent').innerHTML=S.recent.length?'<h3>Recent trips</h3>'+S.recent.map((t,i)=>`<div class="item"><div class="h">${esc(t.name)}<span>${esc(ago(t.at))}</span></div>
@@ -1043,8 +1055,10 @@ $('#saveBtn').addEventListener('click',()=>{if(!S.trip)return;const st=S.trip.st
 
 /* ---------- settings ---------- */
 function openSettings(first){$('#launchSet').checked=S.prefs.showLaunch!==false;$('#kGh').value=S.keys.gh;$('#kTt').value=S.keys.tt;$('#kShort').value=S.keys.short||'';$('#voice').checked=S.prefs.voice;$('#alts').checked=S.prefs.alts;$('#baseSel').value=S.prefs.base;$('#testOut').textContent='';
-  const where=runningIn();$('#setIntro').textContent=(first?'Welcome. Byway needs two free keys: GraphHopper plans routes by road type, and TomTom adds live traffic, search and maps. If you’ve used Byway before, this '+where+' may have cleared its storage — use Open backup file at the bottom to restore everything. ':'')
-    +'These settings are kept only in this '+where+'. The Home Screen app, Safari, Firefox and the laptop each keep their own copy — use Save backup file to copy them across.';$('#setModal').classList.add('on')}
+  const svcOk=S.proxy.gh||S.proxy.tt;$('#svcNote').innerHTML=svcOk?'<b>Keys are supplied by your Byway service</b> ('+esc(svc().replace('https://',''))+'): GraphHopper '+(S.proxy.gh?'✓':'✗')+' · TomTom '+(S.proxy.tt?'✓':'✗')+'. Nothing needs entering here.':'<b>Your Byway service isn’t supplying keys yet.</b> Add GRAPHHOPPER_KEY and TOMTOM_KEY as secrets in Cloudflare (Step 7 of the setup guide), or enter keys below.';
+  $('#ownKeys').open=!svcOk||!!(S.keys.gh||S.keys.tt);
+  const where=runningIn();$('#setIntro').textContent=svcOk?'Byway works in any browser with no setup. Your own preferences, Recent and Saved trips are kept in this '+where+'.':((first?'Welcome. Byway needs two free keys: GraphHopper plans routes by road type, and TomTom adds live traffic, search and maps. If you’ve used Byway before, this '+where+' may have cleared its storage — use Open backup file at the bottom to restore everything. ':'')
+    +'These settings are kept only in this '+where+'. The Home Screen app, Safari, Firefox and the laptop each keep their own copy — use Save backup file to copy them across.');$('#setModal').classList.add('on')}
 function runningIn(){const ua=navigator.userAgent;if(navigator.standalone||matchMedia('(display-mode: standalone)').matches)return 'Home Screen app';
   if(/FxiOS|Firefox/.test(ua))return 'Firefox browser';if(/CriOS|Chrome/.test(ua)&&!/Edg/.test(ua))return 'Chrome browser';if(/Edg/.test(ua))return 'Edge browser';return isIOS?'Safari browser':'browser'}
 function keepStorage(){try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}}
@@ -1057,9 +1071,13 @@ $('#testKeys').addEventListener('click',async()=>{const out=$('#testOut'),gh=$('
       catch(e){flex='basic routing only — your plan said “'+e.message.slice(0,120)+'”'}
       r.push('GraphHopper: working, '+flex)}catch(e){r.push('GraphHopper: '+e.message)}}
   if(tt){try{await getJSON('https://api.tomtom.com/search/2/search/Kentucky.json?'+new URLSearchParams({key:tt,limit:'1'}));r.push('TomTom: working')}catch(e){r.push('TomTom: '+e.message)}}
-  const sh=$('#kShort').value.trim().replace(/\/+$/,'');
-  if(sh){try{const j=await getJSON(sh+'/test',{},10000);r.push(j&&j.ok&&j.storage?'Short links: working':j&&j.ok?'Short links: the Worker answers, but storage (ROUTES) is not connected':'Short links: unexpected answer')}catch(e){r.push('Short links: '+e.message)}}
-  out.textContent=r.join(' · ')||'Enter a key first'});
+  const sh=($('#kShort').value.trim()||DEFAULT_SVC).replace(/\/+$/,'');
+  try{const j=await getJSON(sh+'/test',{},10000);r.push(j&&j.ok&&j.storage?'Short links: working':j&&j.ok?'Short links: the Worker answers, but storage (ROUTES) is not connected':'Short links: unexpected answer')}catch(e){r.push('Short links: '+e.message)}
+  try{const c=await getJSON(sh+'/config',{},10000);S.proxy={gh:!!c.gh,tt:!!c.tt};store.set('proxy',S.proxy);
+    if(c.gh&&!gh){try{await getJSON(sh+'/gh/route?'+new URLSearchParams({point:'38.0,-84.5',profile:'car',calc_points:'false'})+'&point=38.1,-84.6');r.push('GraphHopper via service: working')}catch(e){r.push('GraphHopper via service: '+e.message)}}
+    if(c.tt&&!tt){try{await getJSON(sh+'/tt/search/2/search/Kentucky.json?limit=1');r.push('TomTom via service: working')}catch(e){r.push('TomTom via service: '+e.message)}}
+    if(!c.gh&&!c.tt)r.push('Service keys: not set up yet (Step 7)')}catch(e){r.push('Service keys: the service needs the new code (Step 7)')}
+  out.textContent=r.join(' · ');setBase()});
 $('#setModal').addEventListener('click',e=>{if(e.target.id==='setModal')$('#setModal').classList.remove('on')});
 $('#setClose').addEventListener('click',()=>$('#setSave').click());
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#setModal').classList.contains('on'))$('#setModal').classList.remove('on')});
@@ -1106,13 +1124,14 @@ const TITLES={plan:'Plan a route',roads:'Road settings',traffic:'Traffic',explor
 function showTab(t){if(t==='map')return D.on?backToDrive():closeSheet();
   document.querySelectorAll('#tabbar button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));
   $('#paneTitle').textContent=TITLES[t]||'Byway';document.body.classList.add('sheetup');$('.body').scrollTop=0}
-function closeSheet(){document.body.classList.remove('sheetup');document.querySelectorAll('#tabbar button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab==='map'));renderStrip();setTimeout(()=>map.invalidateSize(),50)}
+function closeSheet(){showTools();document.body.classList.remove('sheetup');document.querySelectorAll('#tabbar button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab==='map'));renderStrip();setTimeout(()=>map.invalidateSize(),50)}
 function backToDrive(){document.body.classList.remove('sheetup');if(D.on&&S.me&&D.follow)map.setView(S.me,15)}
 $('#tabbar').addEventListener('click',e=>{const t=e.target.closest('button')?.dataset.tab;if(t)showTab(t)});
 $('#toMap').addEventListener('click',closeSheet);
 $('#setFab').addEventListener('click',()=>openSettings(false));
 $('#viaBtn').addEventListener('click',()=>{S.pickVia=!S.pickVia;showTools();if(S.pickVia)toast('Tap the road you want your route to use. Near another route option, it snaps onto it.',4500)});
 $('#undoBtn').addEventListener('click',undo);
+$('#panelBtn').addEventListener('click',()=>showTab('plan'));
 $('#sRevise').addEventListener('click',()=>showTab('plan'));
 $('#setRoads').addEventListener('click',()=>{$('#setModal').classList.remove('on');showTab('roads')});
 $('#sStart').addEventListener('click',startDrive);
@@ -1127,7 +1146,7 @@ $('#results').addEventListener('click',e=>{if(e.target.closest('[data-undo]')){u
   if(e.target.closest('summary'))return;const c=e.target.closest('[data-sel]');if(c&&+c.dataset.sel!==S.sel)selectRoute(+c.dataset.sel)});
 $('#startBtn').addEventListener('click',startDrive);
 $('#scanBtn').addEventListener('click',runScan);$('#scanBtn2').addEventListener('click',runScan);
-$('#trafLayer').addEventListener('change',e=>{S.prefs.traffic=e.target.checked;saveP();if(e.target.checked&&!S.keys.tt)toast('Add a TomTom key in Settings for traffic');setTraffic()});
+$('#trafLayer').addEventListener('change',e=>{S.prefs.traffic=e.target.checked;saveP();if(e.target.checked&&!hasTT())toast('Traffic needs your Byway service or a TomTom key');setTraffic()});
 $('#autoTraf').addEventListener('change',e=>{S.prefs.autoTraffic=e.target.checked;saveP()});
 $('#alertMin').addEventListener('change',e=>{S.prefs.alertMin=+e.target.value;saveP();renderIncs()});
 $('#exGo').addEventListener('click',explore);
@@ -1138,7 +1157,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-03.1';
+const APP_VERSION='2026-12-03.3';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
@@ -1205,7 +1224,7 @@ async function routePicture(){const R=S.routes[S.sel];if(!R)throw new Error('Pla
   g.font='700 17px Overpass, system-ui, sans-serif';g.fillText(fitText(g,sm.line,W-36),18,62);
   g.fillStyle='#56666e';g.font='400 14px Overpass, system-ui, sans-serif';g.fillText(fitText(g,sm.roads?'Main roads: '+sm.roads:R.label,W-36),18,86);
   g.fillText(fitText(g,'Planned with Byway · '+new Date().toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),W-36),18,106);
-  g.font='400 11px Overpass, system-ui, sans-serif';g.fillText(tiles?(S.keys.tt&&S.prefs.base!=='osm'?'Map © TomTom, © OpenStreetMap contributors':'Map © OpenStreetMap contributors'):'Map background unavailable for pictures — route shown on plain background',10,head+Hm+16);
+  g.font='400 11px Overpass, system-ui, sans-serif';g.fillText(tiles?(hasTT()&&S.prefs.base!=='osm'?'Map © TomTom, © OpenStreetMap contributors':'Map © OpenStreetMap contributors'):'Map background unavailable for pictures — route shown on plain background',10,head+Hm+16);
   return{cv,tiles}}
 /* ---------- Byway links: the whole route travels inside the link ---------- */
 function polyEnc(pts){let la=0,lo=0,out='';const en=v=>{v=v<0?~(v<<1):(v<<1);let t='';while(v>=0x20){t+=String.fromCharCode((0x20|(v&0x1f))+63);v>>=5}return t+String.fromCharCode(v+63)};
@@ -1236,7 +1255,7 @@ function routeFromData(d){const R=finish({engine:d.e||'gh',coords:polyDec(d.c),d
   if(d.tt)R.tt={time:d.tt,delay:0};R.stops=(d.st||[]).map(([lat,lon,label,thru])=>({lat:+lat,lon:+lon,label:String(label),thru:!!thru}));return R}
 async function bywayLink(){const R=S.routes[S.sel];if(!R)throw new Error('no route');const packed=await packRoute(R,S.trip?.stops);let url=location.origin+location.pathname+'#r='+packed;
   S.linkShort=false;S.linkError='';
-  if(S.keys.short){try{const j=await getJSON(S.keys.short+'/new',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({d:packed,t:tripTitle()})},10000);
+  {try{const j=await getJSON(svc()+'/new',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({d:packed,t:tripTitle()})},10000);
       if(j&&/^https:\/\//.test(j.url)){S.linkShort=true;return j.url}}catch(e){S.linkError=e.message}}
   return url}
 function forgetShared(){if(location.hash.startsWith('#r=')){try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}S.shared=false;document.body.classList.remove('shared')}
@@ -1245,14 +1264,13 @@ async function loadShared(h){try{const d=await unpack(h.slice(3));if(!d||d.v!==1
     S.shared=true;document.body.classList.add('shared');S.routes=[R];S.sel=0;S.ref=null;S.undo=[];S.trip={stops:R.stops,next:1};S.lastAvoids=[];
     closeLaunch();$('#setModal').classList.remove('on');drawRoutes(true);renderRoutes();closeSheet();showTools();
     toast('Shared route: '+(d.t||'')+(d.at?' (planned '+new Date(d.at).toLocaleDateString([],{month:'short',day:'numeric'})+')':'')+'. Tap Start to drive it, or Directions for the turn list.',8000);
-    if(S.keys.tt)trafficFor([R])}
+    if(hasTT())trafficFor([R])}
   catch(e){toast(e.message&&e.message!=='bad'?e.message:'This Byway link is incomplete — ask for it to be sent again',8000)}}
 let shareBlob=null,shareFile=null;
 async function openShare(){if(!S.routes[S.sel])return toast('Plan a route first');updateLinks();const sm=tripSummary(),link=gmapsLink(S.routes[S.sel],0,null,3);
   let blink='';try{blink=await bywayLink()}catch(e){}S.bywayLink=blink;$('#shByway').disabled=!blink;
   $('#shByway').textContent=S.linkShort?'Send Byway link (short, exact route)…':'Send Byway link (exact route)…';
-  if(!S.keys.short)toast('Short links are off in this '+runningIn()+' — add your short-link address in Settings (or restore a backup)',6000);
-  if(S.keys.short&&!S.linkShort)toast('Short-link service didn’t answer'+(S.linkError?' ('+S.linkError+')':'')+' — using the full-length link',6000);
+  if(!S.linkShort)toast('Short-link service didn’t answer'+(S.linkError?' ('+S.linkError+')':'')+' — using the full-length link',6000);
   const text=sm.title+'\n'+sm.line+(sm.roads?'\nMain roads: '+sm.roads:'')+(blink?'\n\nOpen the exact route in Byway (no sign-up needed):\n'+blink:'')+'\n\nOr open in Google Maps (it may pick some different roads):\n'+link;S.shareText=text;
   $('#shMail').href='mailto:?subject='+encodeURIComponent('Route: '+sm.title)+'&body='+encodeURIComponent(text);$('#shSms').href='sms:&body='+encodeURIComponent(text);
   $('#shareImg').style.display='none';$('#shareTip').style.display='none';$('#shareStatus').textContent='Making a picture of your route…';$('#shareModal').classList.add('on');
@@ -1310,9 +1328,11 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#launch').classL
 $('#trafLayer').checked=S.prefs.traffic;$('#autoTraf').checked=S.prefs.autoTraffic;$('#alertMin').value=String(S.prefs.alertMin);
 if(S.recent[0])S.stops=S.recent[0].stops.map(x=>x.cur?{label:'My location',cur:true}:{label:x.label,lat:x.lat,lon:x.lon});
 setBase();renderStops();renderRoads();renderExCats();renderRecent();renderSaved();renderPaused();
-if(location.hash.startsWith('#r='))loadShared(location.hash);
-else if(!S.keys.gh&&!S.keys.tt)openSettings(true);
-else if(S.prefs.showLaunch!==false)openLaunch();
+const was=JSON.stringify(S.proxy);
+initService().then(()=>{if(JSON.stringify(S.proxy)!==was)setBase();
+  if(location.hash.startsWith('#r='))loadShared(location.hash);
+  else if(!hasGH()&&!hasTT())openSettings(true);
+  else if(S.prefs.showLaunch!==false)openLaunch()});
 window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#r='))loadShared(location.hash)});
 if(navigator.permissions&&navigator.permissions.query){navigator.permissions.query({name:'geolocation'}).then(r=>{if(r.state==='granted')myPos().then(p=>{if(!store.get('view',null))map.setView(p,10)}).catch(()=>{})}).catch(()=>{})}
 }
