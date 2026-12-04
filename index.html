@@ -451,12 +451,12 @@ const cityR=k=>(4+3.2*Math.sqrt(k/100))*1000;
 const TCAT={1:'Accident',2:'Fog',3:'Dangerous conditions',4:'Rain',5:'Ice',6:'Slow traffic',7:'Lane closed',8:'Road closed',9:'Road work',10:'Wind',11:'Flooding',14:'Broken-down vehicle'};
 const TTF='{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description},startTime,endTime,from,to,length,delay,roadNumbers}}}';
 const EX=[
+ {k:'eats',name:'Local eats',q:['nwr["amenity"~"^(restaurant|cafe|ice_cream)$"]["name"][!"brand"][!"brand:wikidata"]'],color:'#d6127e'},
  {k:'scenic',name:'Scenic',q:['nwr["tourism"="viewpoint"]','nwr["natural"="waterfall"]','nwr["waterway"="waterfall"]'],color:'#1f7a8c'},
  {k:'history',name:'Historic',q:['nwr["historic"]["name"]["historic"!~"^(memorial|wayside_cross|wayside_shrine|boundary_stone|milestone|tomb|grave)$"]'],color:'#a8551b'},
  {k:'attr',name:'Museums & sights',q:['nwr["tourism"~"^(attraction|museum|gallery|zoo|theme_park|aquarium)$"]["name"]'],color:'#5b3fa0'},
  {k:'drink',name:'Distilleries & wineries',q:['nwr["craft"~"^(distillery|winery|brewery)$"]["name"]','nwr["tourism"="wine_cellar"]["name"]','nwr["industrial"="distillery"]["name"]'],color:'#8c2f39'},
- {k:'outdoor',name:'Parks & outdoors',q:['nwr["leisure"="nature_reserve"]["name"]','nwr["boundary"="national_park"]["name"]','nwr["tourism"="picnic_site"]["name"]'],color:'#2f7d4f'},
- {k:'eats',name:'Local eats',q:['nwr["amenity"~"^(restaurant|cafe|ice_cream)$"]["name"][!"brand"][!"brand:wikidata"]'],color:'#d6127e'}];
+ {k:'outdoor',name:'Parks & outdoors',q:['nwr["leisure"="nature_reserve"]["name"]','nwr["boundary"="national_park"]["name"]','nwr["tourism"="picnic_site"]["name"]'],color:'#2f7d4f'}];
 
 /* ---------- state ---------- */
 const DEF={showLaunch:true,engine:'auto',preset:'modern',cls:{...PRESETS.modern.cls},tol:50,cityMin:250,towns:false,gravel:true,tolls:false,ferries:false,zones:[],voice:true,autoTraffic:true,alertMin:5,alts:true,base:'auto',traffic:false,exCats:['scenic','history','attr','drink']};
@@ -1157,7 +1157,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-03.3';
+const APP_VERSION='2026-12-04.1';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
