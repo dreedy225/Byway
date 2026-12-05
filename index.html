@@ -138,6 +138,9 @@ input[type=range]{width:100%;accent-color:var(--mag);height:32px}
 .lg{display:grid;grid-template-columns:22px minmax(0,1fr) 42px 64px;gap:8px;align-items:center;font-size:14px;padding:2px 0}
 .lg b,.lg em{text-align:right;font-style:normal;white-space:nowrap}
 .roads{font-size:14px;margin:8px 0 0}
+.rds{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.rd{min-height:36px;padding:4px 10px;border-radius:18px;font-size:14px;display:inline-flex;align-items:center;gap:6px}
+.rd i{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}.rd em{font-style:normal;color:#56666e}
+.rpop b{font-size:16px}.rpop .ty{display:flex;align-items:center;gap:6px;margin:4px 0}.rpop .ty i{width:12px;height:12px;border-radius:50%;display:inline-block}.rpop p{margin:4px 0 0;color:#56666e;font-size:13px}
 .steps{margin-top:10px;border-top:1px solid var(--line);padding-top:6px}
 .steps summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
 .steps ol{margin:0;padding-left:22px}
@@ -429,16 +432,29 @@ let toastT;function toast(m,ms=3500){const t=$('#toast');t.textContent=m;t.style
 
 /* ---------- data ---------- */
 const CLS=[
- {k:'interstate',gh:'MOTORWAY',name:'Interstates & freeways',sub:'Limited-access: I-routes and most parkways',color:'#c62828'},
- {k:'divided',gh:'TRUNK',name:'Divided highways',sub:'Expressways like US-127',color:'#ef8a17'},
+ {k:'interstate',gh:'MOTORWAY',name:'Interstates',sub:'I-routes only (parkways now count as divided highways)',color:'#c62828'},
+ {k:'divided',gh:'TRUNK',name:'Divided highways & parkways',sub:'Expressways like US-127, plus parkways and other non-interstate freeways',color:'#ef8a17'},
  {k:'primary',gh:'PRIMARY',name:'US & major 2-lanes',sub:'US routes and main state highways',color:'#d6127e'},
  {k:'secondary',gh:'SECONDARY',name:'State routes',sub:'Numbered state highways',color:'#2f7d4f'},
  {k:'county',gh:'TERTIARY',name:'County & minor roads',sub:'Connecting back roads',color:'#7b4fa0'}];
-const EXTRA={local:{name:'Town & local streets',color:'#7d8a90'},other:{name:'Non-interstate roads',color:'#d6127e'}};
+const EXTRA={parkway:{name:'Parkways & other freeways',color:'#a3500b'},local:{name:'Town & local streets',color:'#7d8a90'},other:{name:'Non-interstate roads',color:'#d6127e'}};
 const colorOf=k=>(CLS.find(c=>c.k===k)||EXTRA[k]||EXTRA.local).color;
 const nameOf=k=>(CLS.find(c=>c.k===k)||EXTRA[k]||EXTRA.local).name;
 const LV={never:0,avoid:0.15,ok:0.45,prefer:1};
 const LVN={never:'Never',avoid:'Avoid',ok:'OK',prefer:'Prefer'};
+/* plain-words road type, for taps on the route and the road list */
+const TYPEOF={interstate:'Interstate',parkway:'Parkway / limited-access (not an interstate)',divided:'Divided highway',primary:'Modern 2-lane (US or main state highway)',secondary:'State route',county:'County or minor road',local:'Town or local street',other:'Non-interstate road'};
+const isI=r=>/(^|[;\/,])\s*I[\s-]?\d/i.test(String(r||''));
+/* GraphHopper calls every freeway MOTORWAY. Split them: I-numbered ones stay interstates, the rest (parkways) become 'parkway'. */
+function splitFreeways(R){const n=R.coords.length;if(!R.classes.some(c=>c[2]==='interstate'))return R.classes;
+  const fl=new Int8Array(n).fill(-1);for(const [a,b,r] of R.refs||[]){if(!r)continue;const v=isI(r)?1:0;for(let i=a;i<b&&i<n;i++)fl[i]=v}
+  const out=[];
+  for(const [a,b,k] of R.classes){if(k!=='interstate'){out.push([a,b,k]);continue}
+    const runs=[];let st=a;for(let i=a+1;i<=b;i++)if(i===b||fl[i]!==fl[st]){runs.push([st,i,fl[st]]);st=i}
+    runs.forEach((r,j)=>{if(r[2]!==-1)return;const pv=runs[j-1],nx=runs[j+1],len=R.cum[r[1]]-R.cum[r[0]];
+      r[2]=len<4000&&((pv&&pv[2]===1)||(nx&&nx[2]===1))?1:len<4000&&!pv&&!nx?1:0});
+    for(const [x,y,v] of runs){const kk=v===1?'interstate':'parkway',L=out[out.length-1];if(L&&L[2]===kk&&L[1]===x)L[1]=y;else out.push([x,y,kk])}}
+  return out}
 const PRESETS={
  modern:{name:'Modern 2-lane & divided',cls:{interstate:'never',divided:'prefer',primary:'prefer',secondary:'avoid',county:'avoid'},tol:50},
  blue:{name:'Blue highways',cls:{interstate:'avoid',divided:'prefer',primary:'prefer',secondary:'ok',county:'ok'},tol:70},
@@ -451,12 +467,12 @@ const cityR=k=>(4+3.2*Math.sqrt(k/100))*1000;
 const TCAT={1:'Accident',2:'Fog',3:'Dangerous conditions',4:'Rain',5:'Ice',6:'Slow traffic',7:'Lane closed',8:'Road closed',9:'Road work',10:'Wind',11:'Flooding',14:'Broken-down vehicle'};
 const TTF='{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description},startTime,endTime,from,to,length,delay,roadNumbers}}}';
 const EX=[
+ {k:'eats',name:'Local eats',q:['nwr["amenity"~"^(restaurant|cafe|ice_cream)$"]["name"][!"brand"][!"brand:wikidata"]'],color:'#d6127e'},
  {k:'scenic',name:'Scenic',q:['nwr["tourism"="viewpoint"]','nwr["natural"="waterfall"]','nwr["waterway"="waterfall"]'],color:'#1f7a8c'},
  {k:'history',name:'Historic',q:['nwr["historic"]["name"]["historic"!~"^(memorial|wayside_cross|wayside_shrine|boundary_stone|milestone|tomb|grave)$"]'],color:'#a8551b'},
  {k:'attr',name:'Museums & sights',q:['nwr["tourism"~"^(attraction|museum|gallery|zoo|theme_park|aquarium)$"]["name"]'],color:'#5b3fa0'},
  {k:'drink',name:'Distilleries & wineries',q:['nwr["craft"~"^(distillery|winery|brewery)$"]["name"]','nwr["tourism"="wine_cellar"]["name"]','nwr["industrial"="distillery"]["name"]'],color:'#8c2f39'},
- {k:'outdoor',name:'Parks & outdoors',q:['nwr["leisure"="nature_reserve"]["name"]','nwr["boundary"="national_park"]["name"]','nwr["tourism"="picnic_site"]["name"]'],color:'#2f7d4f'},
- {k:'eats',name:'Local eats',q:['nwr["amenity"~"^(restaurant|cafe|ice_cream)$"]["name"][!"brand"][!"brand:wikidata"]'],color:'#d6127e'}];
+ {k:'outdoor',name:'Parks & outdoors',q:['nwr["leisure"="nature_reserve"]["name"]','nwr["boundary"="national_park"]["name"]','nwr["tourism"="picnic_site"]["name"]'],color:'#2f7d4f'}];
 
 /* ---------- state ---------- */
 const DEF={showLaunch:true,engine:'auto',preset:'modern',cls:{...PRESETS.modern.cls},tol:50,cityMin:250,towns:false,gravel:true,tolls:false,ferries:false,zones:[],voice:true,autoTraffic:true,alertMin:5,alts:true,base:'auto',traffic:false,exCats:['scenic','history','attr','drink']};
@@ -511,8 +527,13 @@ function getAvoids(pts){const out=[];
   return out}
 
 /* ---------- routing: GraphHopper ---------- */
-function buildModel(avoids,opt,ov={}){const p=S.prefs,pr=[],cls={...p.cls,...(ov.cls||{})};if(ov.noAreas)avoids=[];
-  for(const c of CLS){const m=LV[cls[c.k]];if(m<1)pr.push({if:'road_class == '+c.gh,multiply_by:String(m)})}
+function buildModel(avoids,opt,ov={}){const p=S.prefs,pr=[],cls={...p.cls,...(ov.cls||{})};if(ov.noAreas)avoids=avoids.filter(a=>a.kind==='pk');avoids.forEach((a,i)=>a.id=a.kind+i);
+  const Li=LV[cls.interstate],mot=Math.max(Li,LV[cls.divided]);
+  for(const c of CLS){if(c.k==='interstate')continue;const m=LV[cls[c.k]];if(m<1)pr.push({if:'road_class == '+c.gh,multiply_by:String(m)})}
+  /* Freeways get the Interstates setting, except parkways Byway found near the route (kind 'pk'), which get the Divided setting */
+  const pkIds=Li<mot?avoids.filter(a=>a.kind==='pk').map(a=>'in_'+a.id):[];
+  if(pkIds.length){pr.push({if:'road_class == MOTORWAY && ('+pkIds.join(' || ')+')',multiply_by:String(mot)});pr.push({else_if:'road_class == MOTORWAY',multiply_by:String(Li)})}
+  else if(Math.min(Li,mot)<1)pr.push({if:'road_class == MOTORWAY',multiply_by:String(Li<mot?Li:mot)});
   pr.push({if:'road_class == RESIDENTIAL || road_class == UNCLASSIFIED || road_class == LIVING_STREET || road_class == SERVICE',multiply_by:cls.county==='prefer'?'0.5':'0.3'});
   pr.push({if:'road_class == TRACK',multiply_by:'0.05'}); /* never 0: a home on a farm lane or private drive must still be reachable */
   if(p.ferries)pr.push({if:'road_environment == FERRY',multiply_by:'0.05'});
@@ -521,12 +542,12 @@ function buildModel(avoids,opt,ov={}){const p=S.prefs,pr=[],cls={...p.cls,...(ov
   if(opt&&p.towns)pr.push({if:'urban_density == CITY',multiply_by:'0.4'});
   const feats=[];avoids.forEach((a,i)=>{a.id=a.kind+i;feats.push({type:'Feature',id:a.id,properties:{},geometry:{type:'Polygon',coordinates:[a.poly]}})});
   for(const [kind,m] of [['city','0.05'],['zone','0.02'],['inc','0.02']]){const ids=avoids.filter(a=>a.kind===kind).map(a=>'in_'+a.id);if(ids.length)pr.push({if:ids.join(' || '),multiply_by:m})}
-  const cm={priority:pr,distance_influence:Math.round(120-p.tol*1.1)};
+  const cm={priority:pr,distance_influence:Math.max(Math.round(120-p.tol*1.1),ov.di||0,S.longTrip?45:0)};
   if(feats.length)cm.areas={type:'FeatureCollection',features:feats};
   return cm}
 const ghKey=v=>({MOTORWAY:'interstate',TRUNK:'divided',PRIMARY:'primary',SECONDARY:'secondary',TERTIARY:'county'}[v]||'local');
 function finish(R){const c=R.coords,cum=[0];for(let i=1;i<c.length;i++)cum.push(cum[i-1]+hav(c[i-1],c[i]));R.cum=cum;if(!R.dist)R.dist=cum[cum.length-1];
-  R.classes=fillGaps(R.classes,c.length,R.engine==='tt'?'other':'local');return R}
+  R.classes=fillGaps(R.classes,c.length,R.engine==='tt'?'other':'local');R.classes=splitFreeways(R);return R}
 function fillGaps(segs,n,fill){const s=segs.slice().sort((a,b)=>a[0]-b[0]),out=[];let at=0;
   for(const [a,b,k] of s){if(a>at)out.push([at,a,fill]);if(b>a)out.push([Math.max(a,at),b,k]);at=Math.max(at,b)}
   if(at<n-1)out.push([at,n-1,fill]);return out}
@@ -548,8 +569,30 @@ async function routeGHBasic(pts,url,send,alts){
   if(!j)throw new Error('GraphHopper refused the request'+(ghWhy?': “'+ghWhy+'”':'')+'. Switch the engine to Live traffic on the Roads tab.');
   const msg='Basic GraphHopper routing'+(used==='car_avoid_motorway'?' (avoiding interstates)':used==='car_avoid_toll'?' (avoiding tolls)':'')+'. Your GraphHopper plan doesn’t allow custom road preferences'+(ghWhy?' — it said “'+ghWhy+'”':'')+', so road-type settings and city bypasses are off. Use Live traffic for city bypasses.';
   if(S.prefs.engine!=='auto'){note(msg);toast('Basic GraphHopper routing — see the note on the Route screen',6000)}
-  return j.paths.map((p,i)=>{const R=normGH(p,i);R.label+=' (basic)';return R})}
-async function routeGH(pts,{avoids=[],alts=false,plain=false}={}){
+  return j.paths.map((p,i)=>{const R=normGH(p,i);R.label+=' (basic)';R.basic=true;return R})}
+/* Interstates vs parkways: GraphHopper calls both MOTORWAY. Route first with every freeway at the Interstates setting (fast, as before),
+   then ask OpenStreetMap for non-interstate freeways (parkways) near that route and, if there are any, route once more letting those
+   follow the Divided setting. If anything is slow or fails, the first route stands. */
+async function parkwaysNear(R){const step=Math.max(1,Math.floor(R.coords.length/70)),ln=[];
+  for(let i=0;i<R.coords.length;i+=step)ln.push(R.coords[i][0].toFixed(4),R.coords[i][1].toFixed(4));
+  const last=R.coords[R.coords.length-1];ln.push(last[0].toFixed(4),last[1].toFixed(4));
+  const q='[out:json][timeout:15];way["highway"="motorway"]["ref"!~"(^|;) *I[ -]?[0-9]"](around:'+(S.longTrip?15000:25000)+','+ln.join(',')+');out tags geom;';
+  let j=null;for(const ep of['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){try{j=await getJSON(ep,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)},15000);break}catch(e){}}
+  const ways=((j&&j.elements)||[]).filter(w=>w.geometry&&w.geometry.length>1&&!isI(w.tags&&w.tags.ref));
+  let tol=150,out=[];
+  for(let t=0;t<4;t++){out=[];for(const w of ways){const g=w.geometry.map(x=>[x.lat,x.lon]),q2=thin(g,tol,[]).out;for(let i=0;i+1<q2.length;i++)if(hav(q2[i],q2[i+1])>30)out.push({kind:'pk',name:'parkway',poly:quad(q2[i],q2[i+1],120)})}
+    if(out.length<=150)break;tol*=2.5}
+  return out.slice(0,150)}
+function quad(p1,p2,w){const lat=(p1[0]+p2[0])/2,ky=111320,kx=111320*Math.cos(lat*Math.PI/180);
+  let dx=(p2[1]-p1[1])*kx,dy=(p2[0]-p1[0])*ky;const L=Math.hypot(dx,dy)||1;dx/=L;dy/=L;
+  const ox=-dy*w,oy=dx*w,P=(p,s,t)=>[+(p[1]+(dx*s*w+ox*t)/kx).toFixed(6),+(p[0]+(dy*s*w+oy*t)/ky).toFixed(6)];
+  const r=[P(p1,-1,1),P(p2,1,1),P(p2,1,-1),P(p1,-1,-1)];r.push(r[0]);return r}
+async function routeGH(pts,o={}){S.longTrip=hav(pts[0],pts[pts.length-1])>350000;
+  const paths=await routeGHonce(pts,o);
+  const c=S.prefs.cls;if(o.plain||paths.some(R=>R.basic)||!(LV[c.interstate]<LV[c.divided]))return paths;
+  try{const pk=await parkwaysNear(paths[0]);if(!pk.length)return paths;
+    const p2=await routeGHonce(pts,{...o,avoids:[...(o.avoids||[]),...pk],quiet:true});return p2}catch(e){return paths}}
+async function routeGHonce(pts,{avoids=[],alts=false,plain=false,quiet=false}={}){
   if(!hasGH())throw new Error('GraphHopper isn’t available — check your Byway service in Settings, or switch the engine to Live traffic on the Roads tab.');
   if(pts.length>5)throw new Error('The free GraphHopper plan allows a start, a destination and 3 stops.');
   const url=ghU('route');
@@ -569,10 +612,10 @@ async function routeGH(pts,{avoids=[],alts=false,plain=false}={}){
      or bypass circles). Loosen one thing at a time and say which one made it work. */
   if(!j&&!plain&&err&&/connection|not found|no path|unreachable/i.test(err.message)){
     const never=LV[S.prefs.cls.interstate]===0,ia=never?'avoid':S.prefs.cls.interstate;
-    const steps=[...(never?[[{cls:{interstate:'avoid'}},'allowed short interstate stretches (Interstates set to Never cut off every way through)']]:[]),
+    const steps=[[{di:70},'searched a narrower corridor (a long trip with “whatever it takes” detours was too wide to search)'],...(never?[[{cls:{interstate:'avoid'}},'allowed short interstate stretches (Interstates set to Never cut off every way through)']]:[]),
                  [{cls:{interstate:ia},noAreas:true},(never?'allowed short interstate stretches and ':'')+'turned off city bypasses for this trip (a bypass circle blocked the way)'],
                  [{cls:{interstate:never?'avoid':ia,divided:'ok',primary:'ok',secondary:'ok',county:'ok'},noAreas:true},'relaxed all road-type settings for this trip']];
-    for(const [ov,why] of steps){const b2={...body,custom_model:buildModel(avoids,false,ov)};delete b2.snap_preventions;delete b2.algorithm;delete b2['alternative_route.max_paths'];
+    const di0=Math.round(120-S.prefs.tol*1.1);for(const [ov,why] of steps){if(ov.di&&di0>=ov.di&&Object.keys(ov).length===1)continue;const b2={...body,custom_model:buildModel(avoids,false,{di:70,...ov})};delete b2.snap_preventions;delete b2.algorithm;delete b2['alternative_route.max_paths'];
       try{j=await send(b2);note('GraphHopper couldn’t connect these places with your exact settings, so Byway '+why+'.');break}catch(e){err=e}}}
   if(!j)throw new Error('GraphHopper: '+((err&&err.message)||'no route found'));
   return j.paths.map(normGH)}
@@ -641,19 +684,36 @@ async function plan(retry){if(!retry)forgetShared();const b=$('#planBtn');b.disa
   finally{b.disabled=false;b.textContent='Plan route'}}
 function topRefs(R){const m={};for(const [a,b,r] of R.refs||[]){if(!r)continue;const k=String(r).split(';')[0];m[k]=(m[k]||0)+R.cum[b]-R.cum[a]}
   return Object.entries(m).sort((a,b)=>b[1]-a[1]).filter(x=>x[1]>3000).slice(0,6)}
+const shortType=k=>({interstate:'Interstate',parkway:'Parkway',divided:'Divided',primary:'2-lane',secondary:'State route',county:'County road',local:'Local',other:'Road'}[k]||'Road');
+/* how much of one numbered road on this route is each road type, longest first */
+function refMix(R,ref){const m={};for(const [a,b,r] of R.refs||[]){if(!r||String(r).split(';')[0]!==ref)continue;
+    for(const [x,y,k] of R.classes){const lo=Math.max(a,x),hi=Math.min(b,y);if(hi>lo)m[k]=(m[k]||0)+R.cum[hi]-R.cum[lo]}}
+  return Object.entries(m).sort((a,b)=>b[1]-a[1])}
+function roadAt(R,i){const cl=R.classes.find(([a,b])=>i>=a&&i<b)||R.classes[R.classes.length-1]||[0,0,'local'];
+  const rf=(R.refs||[]).find(([a,b,r])=>r&&i>=a&&i<b);let name=rf?String(rf[2]).split(';')[0]:'';
+  if(!name){const x=R.instr.filter(x=>x.idx<=i).pop();name=x&&x.street||''}return{cl,name}}
+function roadPop(R,ll,i){const {cl,name}=roadAt(R,i),k=cl[2],mx=name?refMix(R,name).filter(x=>x[1]>400):[];
+  const html=`<div class="rpop"><b>${esc(name||'This road')}</b><div class="ty"><i style="background:${colorOf(k)}"></i>${esc(TYPEOF[k]||nameOf(k))}</div>
+    <p>This stretch: ${fmtMi(R.cum[cl[1]]-R.cum[cl[0]])}${R.engine==='tt'&&k==='other'?' (TomTom only tells interstates from other roads)':''}.</p>
+    ${mx.length>1?`<p>${esc(name)} on this route: ${mx.map(([kk,m])=>esc(shortType(kk))+' '+fmtMi(m)).join(' · ')}</p>`:''}</div>`;
+  L.popup({minWidth:200,maxWidth:280}).setLatLng(ll).setContent(html).openOn(map)}
+function showRoad(R,ref){const segs=(R.refs||[]).filter(([a,b,r])=>r&&String(r).split(';')[0]===ref);if(!segs.length)return;
+  layers.preview.clearLayers();const pts=[];for(const [a,b] of segs){const c=R.coords.slice(a,b+1);pts.push(...c);L.polyline(c,{color:'#ffffff',weight:16,opacity:.55,interactive:false}).addTo(layers.preview)}
+  if(innerWidth<900)closeSheet();map.fitBounds(L.latLngBounds(pts),{padding:[40,40]});
+  const [a,b]=segs.reduce((x,y)=>(R.cum[y[1]]-R.cum[y[0]]>R.cum[x[1]]-R.cum[x[0]]?y:x)),mid=Math.floor((a+b)/2);setTimeout(()=>roadPop(R,R.coords[mid],mid),350)}
 function breakdown(R){const m={};for(const [a,b,k] of R.classes)m[k]=(m[k]||0)+R.cum[b]-R.cum[a];return m}
 function renderRoutes(){const el=$('#results');$('#routeActs').classList.toggle('hidden',!S.routes.length);if(!S.routes.length){el.innerHTML='';return}
   const ref=S.ref;
   el.innerHTML=S.routes.map((R,i)=>{const bd=breakdown(R),tot=R.cum[R.cum.length-1]||1;
-    const keys=R.engine==='gh'?[...CLS.map(c=>c.k),'local']:['interstate','other'];
+    const keys=R.engine==='gh'?['interstate','parkway',...CLS.slice(1).map(c=>c.k),'local']:['interstate','parkway','other'];
     const bar=keys.filter(k=>bd[k]).map(k=>`<span style="width:${(bd[k]/tot*100).toFixed(2)}%;background:${colorOf(k)}"></span>`).join('');
     const leg=keys.filter(k=>bd[k]>tot*.005).map(k=>`<div class="lg"><i style="background:${colorOf(k)}"></i><span>${esc(nameOf(k))}</span><b>${Math.round(bd[k]/tot*100)}%</b><em>${fmtMi(bd[k])}</em></div>`).join('');
     let cmp='';if(R.kind==='reshape')cmp='';else if(R.isRef)cmp='<p class="cmp">The quickest route on any roads, shown so you can compare.</p>';else if(ref){const dt=R.time-ref.time,dd=R.dist-ref.dist,rb=breakdown(ref),ri=Math.round((rb.interstate||0)/(ref.cum[ref.cum.length-1]||1)*100);
       cmp=`<p class="cmp">${dt>90?'+'+fmtDur(dt)+' vs fastest':dt<-90?fmtDur(-dt)+' quicker than fastest':'About the same time as fastest'}${Math.abs(dd)>1600?` · ${dd>0?'+':'−'}${fmtMi(Math.abs(dd))}`:''}. Fastest is ${ri}% interstate.</p>`}
-    const roads=topRefs(R).map(([r,m])=>esc(r)+' '+fmtMi(m)).join(' · ');
+    const roads=topRefs(R).map(([r,m])=>{const mx=refMix(R,r),k=mx[0]&&mx[0][0];return `<button class="rd" data-rd="${i}" data-ref="${esc(r)}"><i style="background:${colorOf(k)}"></i>${esc(r)} <em>${esc(shortType(k))} · ${fmtMi(m)}</em></button>`}).join('');
     return `<div class="card ${i===S.sel?'sel':''}" data-sel="${i}" role="button" tabindex="0"><div class="rt"><b>${esc(R.label)}</b><span class="big">${fmtDur(tTime(R))}</span></div>
       <div class="sub">${R.tt?'With traffic now'+(R.tt.delay>60?' (includes '+fmtDur(R.tt.delay)+' delay)':'')+' · ':''}${fmtMi(R.dist)} · ${R.engine==='tt'?'TomTom':'GraphHopper'}${R.tt&&R.engine!=='tt'?' · '+fmtDur(R.time)+' without traffic':''}</div>
-      ${R.kind==='reshape'&&R.parent?`<p class="cmp"><b>Reshaped:</b> ${(()=>{const d=tTime(R)-tTime(R.parent);return Math.abs(d)<60?'about the same time as':(d>0?fmtDur(d)+' slower than':fmtDur(-d)+' quicker than')})()} the route it came from. <button data-undo="1" style="min-height:36px;padding:0 10px">Undo</button></p>`:''}${cmp}<div class="bar">${bar}</div>${leg}${roads?`<p class="roads"><b>Main roads:</b> ${roads}</p>`:''}${i===S.sel?stepsHTML(R):''}</div>`}).join('');
+      ${R.kind==='reshape'&&R.parent?`<p class="cmp"><b>Reshaped:</b> ${(()=>{const d=tTime(R)-tTime(R.parent);return Math.abs(d)<60?'about the same time as':(d>0?fmtDur(d)+' slower than':fmtDur(-d)+' quicker than')})()} the route it came from. <button data-undo="1" style="min-height:36px;padding:0 10px">Undo</button></p>`:''}${cmp}<div class="bar">${bar}</div>${leg}${roads?`<div class="roads"><b>Main roads</b> <span class="muted">— tap one for its road type</span><div class="rds">${roads}</div></div>`:''}${i===S.sel?stepsHTML(R):''}</div>`}).join('');
   const R0=S.routes[S.sel],by=S.lastAvoids.filter(a=>a.kind==='city'&&nearest(R0,[a.lat,a.lon]).d<a.r+25000).map(a=>a.name);
   if(by.length)el.insertAdjacentHTML('beforeend',`<p class="muted">Bypassing ${esc(by.slice(0,8).join(', '))}${by.length>8?' and '+(by.length-8)+' more':''}.</p>`);
   updateLinks();renderStrip()}
@@ -782,7 +842,8 @@ function startReshape(ev,el,R){if(D.on||S.pickZone||(ev.pointerType==='mouse'&&e
   const move=e=>{if(!active){if(Math.hypot(e.clientX-st.x,e.clientY-st.y)>8)done();return}
     e.preventDefault();const r=snapDrag(toLL(e));ghost.setLatLng(r.ll);band.setLatLngs([anchor,r.ll]);const v=ghost.getElement&&ghost.getElement();const d=v&&v.querySelector('.vd');if(d)d.classList.toggle('snap',r.snapped)};
   const up=e=>{clearTimeout(timer);if(active){layers.preview.clearLayers();const moved=Math.hypot(e.clientX-st.x,e.clientY-st.y),ll=toLL(e);done();
-      if(moved>14){const r=snapDrag(ll);insertThru([r.ll.lat,r.ll.lng],st.along)}else toast('Press on your route, then drag it onto another road',2500)}else done()};
+      if(moved>14){const r=snapDrag(ll);insertThru([r.ll.lat,r.ll.lng],st.along)}else tapInfo(ll)}else{done();if(Math.hypot(e.clientX-st.x,e.clientY-st.y)<=8)tapInfo(toLL(e))}};
+  function tapInfo(ll){const n=nearest(R,[ll.lat,ll.lng]);roadPop(R,R.coords[n.i],n.i)}
   function done(){clearTimeout(timer);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);if(!map.dragging.enabled())map.dragging.enable();S.reshaping=Date.now()}
   document.addEventListener('pointermove',move,{passive:false});document.addEventListener('pointerup',up);document.addEventListener('pointercancel',up);
   if(ev.pointerType==='mouse'){ev.preventDefault();ev.stopPropagation();begin()}else timer=setTimeout(begin,350)}
@@ -1141,7 +1202,8 @@ $('#backDrive').addEventListener('click',e=>{e.stopPropagation();backToDrive()})
 $('#planBtn').addEventListener('click',plan);
 $('#replan').addEventListener('click',()=>{showTab('plan');if(D.on)reroute('Re-planning with new settings');else plan()});
 $('#addStop').addEventListener('click',()=>{if(addStopRow())setTimeout(()=>$('#st'+(S.stops.length-2))?.focus(),0)});
-$('#results').addEventListener('click',e=>{if(e.target.closest('[data-undo]')){undo();return}const st=e.target.closest('[data-step]');
+$('#results').addEventListener('click',e=>{if(e.target.closest('[data-undo]')){undo();return}
+  const rd=e.target.closest('[data-rd]');if(rd){const i=+rd.dataset.rd;if(i!==S.sel)selectRoute(i);const R=S.routes[S.sel];if(R)showRoad(R,rd.dataset.ref);return}const st=e.target.closest('[data-step]');
   if(st){const R=S.routes[S.sel],x=R&&R.instr[+st.dataset.step];if(x){const p=R.coords[Math.min(x.idx,R.coords.length-1)];map.setView(p,15);layers.preview.clearLayers();L.circleMarker(p,{radius:10,color:'#d6127e',weight:3,fillOpacity:.15,interactive:false}).addTo(layers.preview);if(innerWidth<900)closeSheet()}return}
   if(e.target.closest('summary'))return;const c=e.target.closest('[data-sel]');if(c&&+c.dataset.sel!==S.sel)selectRoute(+c.dataset.sel)});
 $('#startBtn').addEventListener('click',startDrive);
@@ -1157,7 +1219,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-03.3';
+const APP_VERSION='2026-12-04.3';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
