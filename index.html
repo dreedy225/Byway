@@ -577,7 +577,7 @@ async function parkwaysNear(R){const step=Math.max(1,Math.floor(R.coords.length/
   for(let i=0;i<R.coords.length;i+=step)ln.push(R.coords[i][0].toFixed(4),R.coords[i][1].toFixed(4));
   const last=R.coords[R.coords.length-1];ln.push(last[0].toFixed(4),last[1].toFixed(4));
   const q='[out:json][timeout:15];way["highway"="motorway"]["ref"!~"(^|;) *I[ -]?[0-9]"](around:'+(S.longTrip?15000:25000)+','+ln.join(',')+');out tags geom;';
-  let j=null;for(const ep of['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){try{j=await getJSON(ep,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)},15000);break}catch(e){}}
+  let j=null;for(const ep of['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){try{j=await timed('Parkway lookup',getJSON(ep,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)},15000));break}catch(e){}}
   const ways=((j&&j.elements)||[]).filter(w=>w.geometry&&w.geometry.length>1&&!isI(w.tags&&w.tags.ref));
   let tol=150,out=[];
   for(let t=0;t<4;t++){out=[];for(const w of ways){const g=w.geometry.map(x=>[x.lat,x.lon]),q2=thin(g,tol,[]).out;for(let i=0;i+1<q2.length;i++)if(hav(q2[i],q2[i+1])>30)out.push({kind:'pk',name:'parkway',poly:quad(q2[i],q2[i+1],120)})}
@@ -596,7 +596,7 @@ async function routeGHonce(pts,{avoids=[],alts=false,plain=false,quiet=false}={}
   if(!hasGH())throw new Error('GraphHopper isn’t available — check your Byway service in Settings, or switch the engine to Live traffic on the Roads tab.');
   if(pts.length>5)throw new Error('The free GraphHopper plan allows a start, a destination and 3 stops.');
   const url=ghU('route');
-  const send=b=>getJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)},35000);
+  const send=b=>timed('GraphHopper'+(b.algorithm?' (with alternatives)':''),getJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)},35000));
   if(!plain&&ghRefused())return routeGHBasic(pts,url,send,alts);
   const body={points:pts.map(p=>[+p[1].toFixed(6),+p[0].toFixed(6)]),profile:'car',locale:'en',instructions:true,calc_points:true,points_encoded:false,details:['road_class','street_ref']};
   if(!plain){body['ch.disable']=true;body.custom_model=buildModel(avoids,true);body.snap_preventions=S.prefs.cls.interstate==='never'?['motorway','ferry']:['ferry']}
@@ -641,7 +641,7 @@ async function routeTT(pts,o={}){const{avoids=[],alts=false,plain=false}=o;
   const rects=plain?[]:avoids.slice().sort((a,b)=>order[a.kind]-order[b.kind]).slice(0,10).map(a=>({southWestCorner:{latitude:a.rect[0],longitude:a.rect[1]},northEastCorner:{latitude:a.rect[2],longitude:a.rect[3]}}));
   let useCircle=(o.thru||[]).some(Boolean);
   const go=()=>{const url=ttU('routing/1/calculateRoute/'+pts.map((x,i)=>useCircle&&o.thru[i]?'circle('+x[0].toFixed(6)+','+x[1].toFixed(6)+',150)':x[0].toFixed(6)+','+x[1].toFixed(6)).join(':')+'/json',q);
-    return rects.length?getJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avoidAreas:{rectangles:rects}})},35000):getJSON(url,{},35000)};
+    return timed('TomTom',rects.length?getJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avoidAreas:{rectangles:rects}})},35000):getJSON(url,{},35000))};
   let j;try{j=await go()}catch(e0){if(useCircle){useCircle=false;try{j=await go()}catch(e){}}}
   if(!j)try{j=await go()}catch(e){if(!thrill&&!q.has('maxAlternatives'))throw e;q.set('routeType','fastest');q.delete('hilliness');q.delete('windingness');q.delete('maxAlternatives');j=await go()}
   return j.routes.map(normTT)}
@@ -657,6 +657,12 @@ async function ghThenTT(pts,o){try{return await routeGH(pts,o)}catch(e){if(!hasT
 const engineRoute=(pts,o)=>S.prefs.engine==='tt'?routeTT(pts,o):S.prefs.engine==='gh'?ghThenTT(pts,o):autoRoute(pts,o);
 
 /* ---------- planning ---------- */
+/* timing of each request while planning, shown under the route so slow steps can be spotted on a phone */
+let TM=[],tmTag='';
+async function timed(what,pr){const t=performance.now(),tag=tmTag;try{const r=await pr;TM.push({what,tag,ms:performance.now()-t,ok:true});return r}catch(e){TM.push({what,tag,ms:performance.now()-t,ok:false,err:String(e.message||e).slice(0,60)});throw e}}
+function timingHTML(total){const g={};for(const x of TM){const k=(x.tag?x.tag+' — ':'')+x.what;(g[k]=g[k]||{n:0,ms:0,fail:0,err:''});g[k].n++;g[k].ms+=x.ms;if(!x.ok){g[k].fail++;g[k].err=x.err}}
+  const li=Object.entries(g).map(([k,v])=>`<li>${esc(k)}: ${v.n} ${v.n>1?'tries':'try'}, ${(v.ms/1000).toFixed(1)} s${v.fail?` (${v.fail} failed: ${esc(v.err)})`:''}</li>`).join('');
+  return `<details class="note"><summary>Planned in ${(total/1000).toFixed(0)} s — tap for details</summary><ul style="margin:6px 0 0;padding-left:18px">${li}</ul></details>`}
 function note(m){$('#notes').insertAdjacentHTML('beforeend','<div class="note">'+esc(m)+'</div>');if(innerWidth<900||!document.body.classList.contains('sheetup'))toast(m,7000)}
 async function resolveStops(){const out=[];
   for(const [i,s] of S.stops.entries()){
@@ -671,15 +677,16 @@ async function resolveStops(){const out=[];
 async function computeRoutes(stops,{alts=S.prefs.alts,ref=true}={}){
   const pts=stops.map(s=>[s.lat,s.lon]);const avoids=getAvoids(pts);S.lastAvoids=avoids;const thru=stops.map(s=>!!s.thru);
   const main=await engineRoute(pts,{avoids,alts,thru});
-  if(ref){try{S.ref=(main[0].engine==='tt'?await routeTT(pts,{plain:true}):await routeGH(pts,{plain:true}))[0]}catch(e){S.ref=null}}
+  if(ref){tmTag='Fastest-route comparison';try{S.ref=(main[0].engine==='tt'?await routeTT(pts,{plain:true}):await routeGH(pts,{plain:true}))[0]}catch(e){S.ref=null}finally{tmTag=''}}
   return main}
-async function plan(retry){if(!retry)forgetShared();const b=$('#planBtn');b.disabled=true;b.textContent='Planning…';$('#notes').innerHTML='';
+async function plan(retry){if(!retry){forgetShared();TM=[]}const t0=performance.now();const b=$('#planBtn');b.disabled=true;b.textContent='Planning…';$('#notes').innerHTML='';
   try{const stops=await resolveStops();S.tempAvoids=[];S.incs=[];renderIncs();
     S.routes=await computeRoutes(stops);S.sel=0;S.trip={stops,next:1};{const r0=S.routes[0],rf=S.ref;if(rf&&(Math.abs(rf.time-r0.time)>60||Math.abs(rf.dist-r0.dist)>1000)){rf.isRef=true;S.routes.push(rf)}
       /* list fastest first; keep the route that follows your road settings selected */
       S.routes.forEach(R=>{R.kind=R.isRef?'ref':R===r0?'main':'alt';R.stops=stops});S.sel=Math.max(0,S.routes.indexOf(r0));relabel();S.undo=[]}
     if(!retry&&S.stops.some(x=>x.thru)&&tidyThru(S.routes[S.sel])){toast('Moved your pass-through point onto the road to avoid an out-and-back detour',3500);await plan(true);return}
-    if(S.stops.some(x=>x.thru))labelThru(S.routes[S.sel]);drawRoutes(true);renderRoutes();recordRecent();showTools();if(innerWidth<900)closeSheet();trafficFor(S.routes.slice())}
+    if(S.stops.some(x=>x.thru))labelThru(S.routes[S.sel]);drawRoutes(true);renderRoutes();recordRecent();showTools();if(innerWidth<900)closeSheet();trafficFor(S.routes.slice());
+    $('#notes').insertAdjacentHTML('beforeend',timingHTML(performance.now()-t0))}
   catch(e){note(e.message);S.routes.length||renderRoutes()}
   finally{b.disabled=false;b.textContent='Plan route'}}
 function topRefs(R){const m={};for(const [a,b,r] of R.refs||[]){if(!r)continue;const k=String(r).split(';')[0];m[k]=(m[k]||0)+R.cum[b]-R.cum[a]}
@@ -1219,7 +1226,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-04.3';
+const APP_VERSION='2026-12-05.1';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
