@@ -823,8 +823,16 @@ function tidyThru(R,stops=S.stops){let moved=false;
   return moved}
 function snapDrag(ll){const mpp=156543.03*Math.cos(ll.lat*Math.PI/180)/2**map.getZoom();let best=null;
   S.routes.forEach((Q,j)=>{if(j===S.sel)return;const n=nearest(Q,[ll.lat,ll.lng]);if(n.d<30*mpp&&(!best||n.d<best.d)){const c=Q.coords,k=Math.min(n.i+1,c.length-1);
-    best={d:n.d,ll:L.latLng(c[n.i][0]+(c[k][0]-c[n.i][0])*n.t,c[n.i][1]+(c[k][1]-c[n.i][1])*n.t)}}});
-  return best?{ll:best.ll,snapped:true}:{ll,snapped:false}}
+    best={d:n.d,Q,i:n.i,ll:L.latLng(c[n.i][0]+(c[k][0]-c[n.i][0])*n.t,c[n.i][1]+(c[k][1]-c[n.i][1])*n.t)}}});
+  return best?{ll:best.ll,snapped:true,follow:{Q:best.Q,i:best.i}}:{ll,snapped:false}}
+/* When you drop the route onto another option, follow that option for a stretch, not just through one point:
+   add a second point further along it, just before it rejoins your route (or halfway to the destination if it never does). */
+function followPoint(R,Q,i){const c=Q.coords,end=Q.cum[c.length-1],start=Q.cum[i];if(end-start<20000)return null;
+  const step=Math.max(1,Math.floor(c.length/400));let pick=null;
+  for(let j=i;j<c.length;j+=step){if(Q.cum[j]<start+8000)continue;if(Q.cum[j]>end-5000)break;
+    if(nearest(R,c[j]).d<150){const back=Q.cum[j]-3000;if(back>start+8000){let k=j;while(k>i&&Q.cum[k]>back)k--;pick=k}break}}
+  if(pick==null){const t=start+Math.min((end-start)/2,120000);let k=i;while(k<c.length-1&&Q.cum[k]<t)k++;pick=k}
+  return c[pick]}
 function labelThru(R,stops=S.stops){const labs=routeLabels(R),names=[];
   stops.forEach(st=>{if(!st.thru)return;const n=nearest(R,[st.lat,st.lon]);const seg=labs.find(l=>l[0]<=n.i&&l[1]>=n.i);const sh=seg&&shieldOf(seg[2]);st.label='Via '+(sh?sh.t:'pass-through point');if(sh)names.push(sh.t)});
   if(stops===S.stops)renderStops();return [...new Set(names)].join(', ')}
@@ -843,9 +851,11 @@ async function buildOption(src,stops,at){if(D.on)return toast('Reshape the route
     const base=nr.parent;toast('New option: '+fmtDur(nr.time)+(base?' ('+(nr.time>=base.time?'+':'−')+fmtDur(Math.abs(nr.time-base.time))+' vs the route you reshaped)':''),4500);
     trafficFor([nr])}
   catch(e){(S.undo||[]).pop();showTools();toast('Could not reshape: '+e.message,5000)}}
-function insertThru(ll,anchor){const R=S.routes[S.sel];if(!R)return;const stops=copyStops(R.stops||S.trip.stops);
+function insertThru(ll,anchor,follow){const R=S.routes[S.sel];if(!R)return;const stops=copyStops(R.stops||S.trip.stops);
   if(S.prefs.engine!=='tt'&&stops.length>=5)return toast('This engine allows 3 stops or pass-through points. Remove one first, or use Live traffic.');
   let idx=stops.length-1;for(let k=1;k<stops.length-1;k++){if(nearest(R,[stops[k].lat,stops[k].lon]).along>anchor){idx=k;break}}
+  const fp=follow&&(S.prefs.engine==='tt'||stops.length<=3)?followPoint(R,follow.Q,follow.i):null;
+  if(fp)stops.splice(idx,0,{label:'Pass-through point',lat:+fp[0].toFixed(6),lon:+fp[1].toFixed(6),thru:true});
   stops.splice(idx,0,{label:'Pass-through point',lat:+ll[0].toFixed(6),lon:+ll[1].toFixed(6),thru:true});
   buildOption(R,stops,R.kind==='reshape'&&S.prefs.reshapeEdits?S.sel:null)}
 function thruMarker(s){const m=L.marker([s.lat,s.lon],{icon:L.divIcon({className:'shw',html:'<span class="vd"></span>',iconSize:[0,0]}),draggable:!D.on,zIndexOffset:800,title:s.label});
@@ -890,7 +900,7 @@ function startReshape(ev,el,R){if(D.on||S.pickZone||(ev.pointerType==='mouse'&&e
   const move=e=>{if(!active){if(Math.hypot(e.clientX-st.x,e.clientY-st.y)>8)done();return}
     e.preventDefault();const r=snapDrag(toLL(e));ghost.setLatLng(r.ll);band.setLatLngs([anchor,r.ll]);const v=ghost.getElement&&ghost.getElement();const d=v&&v.querySelector('.vd');if(d)d.classList.toggle('snap',r.snapped)};
   const up=e=>{clearTimeout(timer);if(active){layers.preview.clearLayers();const moved=Math.hypot(e.clientX-st.x,e.clientY-st.y),ll=toLL(e);done();
-      if(moved>14){const r=snapDrag(ll);insertThru([r.ll.lat,r.ll.lng],st.along)}else tapInfo(ll)}else{done();if(Math.hypot(e.clientX-st.x,e.clientY-st.y)<=8)tapInfo(toLL(e))}};
+      if(moved>14){const r=snapDrag(ll);insertThru([r.ll.lat,r.ll.lng],st.along,r.follow)}else tapInfo(ll)}else{done();if(Math.hypot(e.clientX-st.x,e.clientY-st.y)<=8)tapInfo(toLL(e))}};
   function tapInfo(ll){const n=nearest(R,[ll.lat,ll.lng]);roadPop(R,R.coords[n.i],n.i)}
   function done(){clearTimeout(timer);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);if(!map.dragging.enabled())map.dragging.enable();S.reshaping=Date.now()}
   document.addEventListener('pointermove',move,{passive:false});document.addEventListener('pointerup',up);document.addEventListener('pointercancel',up);
@@ -962,7 +972,7 @@ $('#cityMin').addEventListener('change',e=>{S.prefs.cityMin=+e.target.value;save
 function addZone(ll,r){S.prefs.zones.push({lat:+ll[0].toFixed(5),lon:+ll[1].toFixed(5),r,name:'Avoid zone near '+ll[0].toFixed(3)+', '+ll[1].toFixed(3)});saveP();renderRoads();
   L.circle(ll,{radius:r,color:'#b71c1c',weight:1.5,dashArray:'4 6',fillOpacity:.06,interactive:false}).addTo(layers.zones);toast('Avoid zone added — re-plan to use it')}
 $('#zoneAdd').addEventListener('click',()=>{S.pickZone=true;toast('Tap the map where you want to avoid');if(innerWidth<900)closeSheet()});
-map.on('click',e=>{if(S.pickVia){S.pickVia=false;showTools();const R=S.routes[S.sel];if(!R)return;const r=snapDrag(e.latlng),pt=[r.ll.lat,r.ll.lng];insertThru(pt,nearest(R,pt).along);return}
+map.on('click',e=>{if(S.pickVia){S.pickVia=false;showTools();const R=S.routes[S.sel];if(!R)return;const r=snapDrag(e.latlng),pt=[r.ll.lat,r.ll.lng];insertThru(pt,nearest(R,pt).along,r.follow);return}
   if(!S.pickZone)return;S.pickZone=false;addZone([e.latlng.lat,e.latlng.lng],+$('#zoneR').value);showTab('roads')});
 map.on('contextmenu',e=>{if(Date.now()-(S.reshaping||0)<1500)return;const ll=[e.latlng.lat,e.latlng.lng],div=document.createElement('div');div.className='pop';
   div.innerHTML='<b>'+ll[0].toFixed(4)+', '+ll[1].toFixed(4)+'</b><button data-a="go" class="btn-p">Go here</button><button data-a="stop">Add as a stop</button><button data-a="zone">Avoid this area (5 mi)</button>';
@@ -1267,7 +1277,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-06.7';
+const APP_VERSION='2026-12-06.8';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
