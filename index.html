@@ -810,7 +810,7 @@ function pushUndo(){S.undo=(S.undo||[]).concat([{routes:S.routes.slice(),sel:S.s
 function undo(){const u=(S.undo||[]).pop();if(!u)return;S.routes=u.routes;S.sel=Math.min(u.sel,S.routes.length-1);relabel();const R=S.routes[S.sel];S.trip={stops:R.stops||S.trip.stops,next:1};
   drawRoutes(false);renderRoutes();showTools();toast('Undone',1500)}
 function relabel(){const cur=S.routes[S.sel];S.routes.sort((x,y)=>tTime(x)-tTime(y));let alt=0;
-  S.routes.forEach((R,k)=>{const what=R.kind==='ref'?'any roads':R.kind==='reshape'?'reshaped '+(R.via||''):R.kind==='alt'?'your road settings, option '+(++alt+1):'your road settings';R.label=(k===0?'Fastest':'#'+(k+1))+' · '+what});
+  S.routes.forEach((R,k)=>{const what=R.kind==='ref'?'any roads':R.kind==='reshape'?'reshaped '+(R.via||'')+(R.anyRoads?' (any roads)':''):R.kind==='alt'?'your road settings, option '+(++alt+1):'your road settings';R.label=(k===0?'Fastest':'#'+(k+1))+' · '+what});
   S.sel=Math.max(0,S.routes.indexOf(cur))}
 const tTime=R=>R.tt?R.tt.time:R.time;
 function pointAt(R,m){const end=R.cum[R.cum.length-1];m=Math.max(0,Math.min(end,m));let i=R.cum.findIndex(c=>c>=m);if(i<=0)return R.coords[0];
@@ -831,9 +831,13 @@ function labelThru(R,stops=S.stops){const labs=routeLabels(R),names=[];
 /* build a reshaped option from `stops`; replace option `at` or add a new one */
 async function buildOption(src,stops,at){if(D.on)return toast('Reshape the route before you start driving');
   pushUndo();toast('Building the reshaped route…',2500);
-  const go=async()=>{const pts=stops.map(x=>[x.lat,x.lon]);return (await engineRoute(pts,{avoids:getAvoids(pts),alts:false,thru:stops.map(x=>!!x.thru)}))[0]};
+  /* reshaping the "Fastest · any roads" route keeps it on any roads; other routes keep your road settings */
+  const root=src.parent||src,any=!!(root.isRef||root.kind==='ref'||src.anyRoads);
+  const go=async()=>{const pts=stops.map(x=>[x.lat,x.lon]),thru=stops.map(x=>!!x.thru);
+    if(any)return (root.engine==='tt'||!hasGH()?await routeTT(pts,{plain:true,alts:false,thru}):await routeGHonce(pts,{plain:true}))[0];
+    return (await engineRoute(pts,{avoids:getAvoids(pts),alts:false,thru}))[0]};
   try{let nr=await go();if(tidyThru(nr,stops))nr=await go();
-    nr.stops=stops;nr.kind='reshape';nr.parent=at!=null?(src.parent||src):src;nr.via=labelThru(nr,stops);
+    nr.stops=stops;nr.kind='reshape';nr.anyRoads=any;nr.parent=at!=null?(src.parent||src):src;nr.via=labelThru(nr,stops);
     if(at!=null)S.routes[at]=nr;else S.routes.push(nr);S.sel=S.routes.indexOf(nr);S.trip={stops,next:1};relabel();
     drawRoutes(false);renderRoutes();showTools();
     const base=nr.parent;toast('New option: '+fmtDur(nr.time)+(base?' ('+(nr.time>=base.time?'+':'−')+fmtDur(Math.abs(nr.time-base.time))+' vs the route you reshaped)':''),4500);
@@ -1263,7 +1267,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-06.6';
+const APP_VERSION='2026-12-06.7';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
