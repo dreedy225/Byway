@@ -577,7 +577,10 @@ async function parkwaysNear(R){const step=Math.max(1,Math.floor(R.coords.length/
   for(let i=0;i<R.coords.length;i+=step)ln.push(R.coords[i][0].toFixed(4),R.coords[i][1].toFixed(4));
   const last=R.coords[R.coords.length-1];ln.push(last[0].toFixed(4),last[1].toFixed(4));
   const q='[out:json][timeout:15];way["highway"="motorway"]["ref"!~"(^|;) *I[ -]?[0-9]"](around:'+(S.longTrip?15000:25000)+','+ln.join(',')+');out tags geom;';
-  let j=null;for(const ep of['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){try{j=await timed('Parkway lookup',getJSON(ep,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)},15000));break}catch(e){}}
+  /* Ask both OpenStreetMap servers at once and use whichever answers first. This step is optional, so it gets 7 seconds at most:
+     if neither answers, the route is kept without it. */
+  const eps=['https://overpass.kumi.systems/api/interpreter','https://overpass-api.de/api/interpreter'];let j=null;
+  try{j=await Promise.any(eps.map(ep=>timed('Parkway lookup',getJSON(ep,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)},7000))))}catch(e){j=null}
   const ways=((j&&j.elements)||[]).filter(w=>w.geometry&&w.geometry.length>1&&!isI(w.tags&&w.tags.ref));
   let tol=150,out=[];
   for(let t=0;t<4;t++){out=[];for(const w of ways){const g=w.geometry.map(x=>[x.lat,x.lon]),q2=thin(g,tol,[]).out;for(let i=0;i+1<q2.length;i++)if(hav(q2[i],q2[i+1])>30)out.push({kind:'pk',name:'parkway',poly:quad(q2[i],q2[i+1],120)})}
@@ -1248,7 +1251,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-06.3';
+const APP_VERSION='2026-12-06.5';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
