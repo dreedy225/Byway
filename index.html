@@ -587,12 +587,27 @@ function quad(p1,p2,w){const lat=(p1[0]+p2[0])/2,ky=111320,kx=111320*Math.cos(la
   let dx=(p2[1]-p1[1])*kx,dy=(p2[0]-p1[0])*ky;const L=Math.hypot(dx,dy)||1;dx/=L;dy/=L;
   const ox=-dy*w,oy=dx*w,P=(p,s,t)=>[+(p[1]+(dx*s*w+ox*t)/kx).toFixed(6),+(p[0]+(dy*s*w+oy*t)/ky).toFixed(6)];
   const r=[P(p1,-1,1),P(p2,1,1),P(p2,1,-1),P(p1,-1,-1)];r.push(r[0]);return r}
+/* GraphHopper's custom routing can't search very long legs in one go (around 500 km it gives up with "connection not found").
+   For long legs, get a quick TomTom route that follows your road settings, pick points along it so each leg is under ~300 km,
+   and have GraphHopper route through them (pass-through, no U-turns). Up to 3 added points (the free plan allows 5 points). */
+const LEG_MAX=300000;
+async function splitLong(pts,o){if(o.plain||!hasTT())return null;
+  if(!pts.some((p,i)=>i&&hav(pts[i-1],p)>LEG_MAX))return null;
+  const was=tmTag;tmTag='Long-trip guide';let T;try{T=(await routeTT(pts,{avoids:o.avoids||[],alts:false,thru:o.thru}))[0]}finally{tmTag=was}if(!T)return null;
+  const at=pts.map(p=>nearest(T,p).i);at[0]=0;at[at.length-1]=T.coords.length-1;
+  const out=[pts[0]],th=[!!(o.thru||[])[0]];
+  for(let i=1;i<pts.length;i++){const a=at[i-1],b=at[i],n=Math.ceil(hav(pts[i-1],pts[i])/LEG_MAX);
+    for(let k=1;k<n;k++){const target=T.cum[a]+(T.cum[b]-T.cum[a])*k/n;let j=a;while(j<b&&T.cum[j]<target)j++;out.push(T.coords[j]);th.push(true)}
+    out.push(pts[i]);th.push(!!(o.thru||[])[i])}
+  if(out.length>5)return null;
+  return {pts:out,o:{...o,alts:false,thru:th,passThrough:true}}}
 async function routeGH(pts,o={}){S.longTrip=hav(pts[0],pts[pts.length-1])>350000;
+  try{const sp=await splitLong(pts,o);if(sp){pts=sp.pts;o=sp.o}}catch(e){}
   const paths=await routeGHonce(pts,o);
   const c=S.prefs.cls;if(o.plain||paths.some(R=>R.basic)||!(LV[c.interstate]<LV[c.divided]))return paths;
   try{const pk=await parkwaysNear(paths[0]);if(!pk.length)return paths;
     const p2=await routeGHonce(pts,{...o,avoids:[...(o.avoids||[]),...pk],quiet:true});return p2}catch(e){return paths}}
-async function routeGHonce(pts,{avoids=[],alts=false,plain=false,quiet=false}={}){
+async function routeGHonce(pts,{avoids=[],alts=false,plain=false,quiet=false,passThrough=false}={}){
   if(!hasGH())throw new Error('GraphHopper isn’t available — check your Byway service in Settings, or switch the engine to Live traffic on the Roads tab.');
   if(pts.length>5)throw new Error('The free GraphHopper plan allows a start, a destination and 3 stops.');
   const url=ghU('route');
@@ -600,6 +615,7 @@ async function routeGHonce(pts,{avoids=[],alts=false,plain=false,quiet=false}={}
   if(!plain&&ghRefused())return routeGHBasic(pts,url,send,alts);
   const body={points:pts.map(p=>[+p[1].toFixed(6),+p[0].toFixed(6)]),profile:'car',locale:'en',instructions:true,calc_points:true,points_encoded:false,details:['road_class','street_ref']};
   if(!plain){body['ch.disable']=true;body.custom_model=buildModel(avoids,true);body.snap_preventions=S.prefs.cls.interstate==='never'?['motorway','ferry']:['ferry']}
+  if(passThrough)body.pass_through=true;
   if(alts&&pts.length===2){body.algorithm='alternative_route';body['alternative_route.max_paths']=3}
   let j=null,err=null;
   try{j=await send(body)}catch(e){err=e}
@@ -619,7 +635,7 @@ async function routeGHonce(pts,{avoids=[],alts=false,plain=false,quiet=false}={}
     /* Fail fast: try the most relaxed version first. If even that can't connect, no setting is the cause (usually the start or end
        is on a road GraphHopper can't reach), so stop instead of trying every step. */
     const last=steps[steps.length-1];let jr=null;try{jr=await send(mk(last[0]))}catch(e){err=e;
-      if(/connection|no path/i.test(e.message))err=new Error('Connection between locations not found. Your road settings aren’t the cause: the start or end is probably on a road GraphHopper can’t reach (a private drive or a spot it maps as cut off). Typing the town or a nearby address usually fixes it.')}
+      if(/connection|no path/i.test(e.message))err=new Error(pts.some((p,i)=>i&&hav(pts[i-1],p)>LEG_MAX)?'GraphHopper’s custom routing can’t search a leg this long in one piece. Adding a stop partway (each leg under about 180 miles) lets it plan your road settings.':'Connection between locations not found. Your road settings aren’t the cause: the start or end is probably on a road GraphHopper can’t reach (a private drive or a spot it maps as cut off). Typing the town or a nearby address usually fixes it.')}
     if(jr){for(const [ov,why] of steps.slice(0,-1)){if(ov.di&&di0>=ov.di&&Object.keys(ov).length===1)continue;
         try{j=await send(mk(ov));note('GraphHopper couldn’t connect these places with your exact settings, so Byway '+why+'.');break}catch(e){}}
       if(!j){j=jr;note('GraphHopper couldn’t connect these places with your exact settings, so Byway '+last[1]+'.')}}}
@@ -1232,7 +1248,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-06.2';
+const APP_VERSION='2026-12-06.3';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
