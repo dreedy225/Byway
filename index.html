@@ -594,22 +594,34 @@ function quad(p1,p2,w){const lat=(p1[0]+p2[0])/2,ky=111320,kx=111320*Math.cos(la
    For long legs, get a quick TomTom route that follows your road settings, pick points along it so each leg is under ~300 km,
    and have GraphHopper route through them (pass-through, no U-turns). Up to 3 added points (the free plan allows 5 points). */
 const LEG_MAX=300000;
+/* returns one plan per TomTom guide route: the main guide, plus up to 2 TomTom alternatives when you have alternatives on,
+   so long trips still offer different corridors (e.g. US-25E/US-23 vs US-27) */
 async function splitLong(pts,o){if(o.plain||!hasTT())return null;
   if(!pts.some((p,i)=>i&&hav(pts[i-1],p)>LEG_MAX))return null;
-  const was=tmTag;tmTag='Long-trip guide';let T;try{T=(await routeTT(pts,{avoids:o.avoids||[],alts:false,thru:o.thru}))[0]}finally{tmTag=was}if(!T)return null;
-  const at=pts.map(p=>nearest(T,p).i);at[0]=0;at[at.length-1]=T.coords.length-1;
-  const out=[pts[0]],th=[!!(o.thru||[])[0]];
-  for(let i=1;i<pts.length;i++){const a=at[i-1],b=at[i],n=Math.ceil(hav(pts[i-1],pts[i])/LEG_MAX);
-    for(let k=1;k<n;k++){const target=T.cum[a]+(T.cum[b]-T.cum[a])*k/n;let j=a;while(j<b&&T.cum[j]<target)j++;out.push(T.coords[j]);th.push(true)}
-    out.push(pts[i]);th.push(!!(o.thru||[])[i])}
-  if(out.length>5)return null;
-  return {pts:out,o:{...o,alts:false,thru:th,passThrough:true}}}
+  const was=tmTag;tmTag='Long-trip guide';let G;try{G=await routeTT(pts,{avoids:o.avoids||[],alts:!!o.alts&&pts.length===2,thru:o.thru})}finally{tmTag=was}
+  const list=[];
+  for(const T of (G||[]).slice(0,3)){
+    const at=pts.map(p=>nearest(T,p).i);at[0]=0;at[at.length-1]=T.coords.length-1;
+    const out=[pts[0]],th=[!!(o.thru||[])[0]];
+    for(let i=1;i<pts.length;i++){const a=at[i-1],b=at[i],n=Math.ceil(hav(pts[i-1],pts[i])/LEG_MAX);
+      for(let k=1;k<n;k++){const target=T.cum[a]+(T.cum[b]-T.cum[a])*k/n;let j=a;while(j<b&&T.cum[j]<target)j++;out.push(T.coords[j]);th.push(true)}
+      out.push(pts[i]);th.push(!!(o.thru||[])[i])}
+    if(out.length<=5)list.push({pts:out,o:{...o,alts:false,thru:th,passThrough:true}})}
+  return list.length?list:null}
+const sameRoute=(A,B)=>Math.abs(A.dist-B.dist)<Math.max(A.dist,B.dist)*0.015&&Math.abs(A.time-B.time)<Math.max(A.time,B.time)*0.015;
 async function routeGH(pts,o={}){S.longTrip=hav(pts[0],pts[pts.length-1])>350000;
-  try{const sp=await splitLong(pts,o);if(sp){pts=sp.pts;o=sp.o}}catch(e){}
-  const paths=await routeGHonce(pts,o);
+  let list=null;try{list=await splitLong(pts,o)}catch(e){}
+  let paths;
+  if(list){/* route each guide at the same time; the main one must work, the others are extras */
+    const res=await Promise.allSettled(list.map(x=>routeGHonce(x.pts,x.o)));
+    if(res[0].status==='rejected')throw res[0].reason;
+    paths=[];for(const r of res)if(r.status==='fulfilled'&&r.value[0]&&!paths.some(P=>sameRoute(P,r.value[0])))paths.push(r.value[0]);
+    pts=list[0].pts;o=list[0].o}
+  else paths=await routeGHonce(pts,o);
   const c=S.prefs.cls;if(o.plain||paths.some(R=>R.basic)||!(LV[c.interstate]<LV[c.divided]))return paths;
   try{const pk=await parkwaysNear(paths[0]);if(!pk.length)return paths;
-    const p2=await routeGHonce(pts,{...o,avoids:[...(o.avoids||[]),...pk],quiet:true});return p2}catch(e){return paths}}
+    const p2=await routeGHonce(pts,{...o,avoids:[...(o.avoids||[]),...pk],quiet:true});
+    return list?[p2[0],...paths.slice(1).filter(P=>!sameRoute(P,p2[0]))]:p2}catch(e){return paths}}
 async function routeGHonce(pts,{avoids=[],alts=false,plain=false,quiet=false,passThrough=false}={}){
   if(!hasGH())throw new Error('GraphHopper isn’t available — check your Byway service in Settings, or switch the engine to Live traffic on the Roads tab.');
   if(pts.length>5)throw new Error('The free GraphHopper plan allows a start, a destination and 3 stops.');
@@ -1251,7 +1263,7 @@ $('#bEnd').addEventListener('click',()=>{endDrive();if(S.paused){S.paused=null;s
 $('#recenter').addEventListener('click',()=>{D.follow=true;$('#recenter').style.display='none';if(S.me)map.setView(S.me,15)});
 
 /* ---------- updates: iPhone Home Screen apps cache hard, so check GitHub for a newer copy ---------- */
-const APP_VERSION='2026-12-06.5';
+const APP_VERSION='2026-12-06.6';
 async function checkUpdate(manual){try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});const t=await r.text();const m=t.match(/APP_VERSION='([^']+)'/);
     if(!m){if(manual)$('#verLine').textContent='Version '+APP_VERSION+' (could not check)';return}
     if(m[1]!==APP_VERSION){const a=$('#alert');a.innerHTML='<b>A new version of Byway is ready.</b><div class="row" style="margin-top:8px"><button id="updNow" class="btn-p">Update now</button><button id="updLater">Later</button></div>';
